@@ -52,6 +52,15 @@ final class RouteSource {
         static final Saving NONE = new Saving(0, 0, 0, 0, 0, 0);
 
         final int teleport, shortcut, transport, canoe, carpet, ship;
+        /** Teleporting off one's boat at sea: tiles it must save (-1 never); whether to dock at a near dock first. */
+        @With
+        final int fromBoat;
+        @With
+        final boolean dockFirst;
+
+        Saving(int teleport, int shortcut, int transport, int canoe, int carpet, int ship) {
+            this(teleport, shortcut, transport, canoe, carpet, ship, teleport, false);
+        }
 
         /** By {@link PoiType#saving}: none, or the shortcut, transport, canoe, carpet or ship setting. */
         int tiles(PoiType type) {
@@ -100,6 +109,8 @@ final class RouteSource {
 
     /** Half ticks (tiles run) a spell or item in the house must be quicker than its own ways. */
     static final int HOUSE_FIRST = 10;
+    /** Extra tiles a teleport off one's boat must save when only a shipwright can bring it back, or nobody can. */
+    static final int SHIPWRIGHT = 100, STRANDED = 300;
 
     final class Call {
         final Unlocks realUnlocks, missingLevels;
@@ -206,6 +217,9 @@ final class RouteSource {
                         }
                     }
                 }
+            }
+            if (start >= 0 && isSea(start)) {
+                fromBoat(start, startEdges, edges);
             }
             if (!options.avoid.isEmpty()) {
                 // Also the house's ways (its jewellery box, portals), by name or kind as the route's steps show them.
@@ -376,10 +390,15 @@ final class RouteSource {
                 : meets(needs(spell)) ? "Spell (standard spellbook)" : null;
         }
 
+        /** How the player teleports to a boat with the greater focus: the Sailing cape, a tablet or the spell; else null. */
+        String toBoat() {
+            return !state.sailing ? null : own("sailing cape").stream().filter(c -> state.items.has(c[3]))
+                .map(c -> c[1]).findFirst().orElseGet(() -> boatSpell("boat teleport"));
+        }
+
         /** To each boat with the greater teleport focus: by the Sailing cape, a tablet or the spell, when the player can. */
         void teleportToBoat(List<Edge> into) {
-            String means = !state.sailing ? null : own("sailing cape").stream().filter(c -> state.items.has(c[3]))
-                .map(c -> c[1]).findFirst().orElseGet(() -> boatSpell("boat teleport"));
+            String means = toBoat();
             for (int i = 0; means != null && i < state.boats.length; i++) {
                 int land = i >= state.boatFocus.length || state.boatFocus[i] < 2 ? -1
                     : map.walkableNear(x(state.boats[i]), y(state.boats[i]), 0, 12);
@@ -387,6 +406,47 @@ final class RouteSource {
                     into.add(new Edge(Edge.ANYWHERE, land, Kind.TELEPORT, "Teleport to Boat", means, 10));
                 }
             }
+        }
+
+        /**
+         * Teleports from one's boat at sea (settings): none, or weighed by the boat's tiles to save, more when the boat
+         * is harder to get back after ({@link #boatBack}); docked first if set.
+         */
+        void fromBoat(int start, List<Edge> starts, List<Edge> edges) {
+            var s = options.saving;
+            var away = new ArrayList<Edge>();
+            starts.removeIf(e -> e.kind == Kind.TELEPORT && away.add(e));
+            if (s.fromBoat < 0) {
+                return;
+            }
+            int extra = s.fromBoat - s.teleport + (s.fromBoat > 0 ? boatBack(start) : 0);
+            away.replaceAll(e -> e.weighed(extra));
+            if (!s.dockFirst) {
+                starts.addAll(away);
+                return;
+            }
+            // From every dock: the search takes the one quickest by sail and teleport.
+            var docks = edges.stream().filter(e -> e.kind == Kind.DISEMBARK).map(e -> e.to).distinct().collect(toList());
+            for (int land : docks) {
+                away.forEach(e -> edges.add(e.withFrom(land)));
+            }
+        }
+
+        /**
+         * Extra tiles for leaving the boat one is on (the one nearest the start): none when Summon Boat or Teleport to Boat
+         * gets it back, {@link #SHIPWRIGHT} when only a shipwright can, else {@link #STRANDED}.
+         */
+        int boatBack(int start) {
+            int focus = 0;
+            for (int i = 0, best = Integer.MAX_VALUE; i < state.boats.length && i < state.boatFocus.length; i++) {
+                int d = distance(state.boats[i], start);
+                if (d < best) {
+                    best = d;
+                    focus = state.boatFocus[i];
+                }
+            }
+            return focus >= 1 && boatSpell("summon boat") != null || focus >= 2 && toBoat() != null ? 0
+                : options.shipwrights.length > 0 ? SHIPWRIGHT : STRANDED;
         }
 
         /**

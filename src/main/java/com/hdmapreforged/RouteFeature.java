@@ -1586,7 +1586,9 @@ public final class RouteFeature implements TourPanel.Actions {
             shipwrights, anything || config.routeIgnoreLevels(),
             anything || everyItem || config.routeIgnoreItems(), avoided(leftOut), anything ? Saving.NONE
                 : new Saving(config.routeSaveTeleport(), config.routeSaveShortcut(),
-                    config.routeSaveTransport(), config.routeSaveCanoe(), config.routeSaveCarpet(), config.routeSaveShip()),
+                    config.routeSaveTransport(), config.routeSaveCanoe(), config.routeSaveCarpet(), config.routeSaveShip())
+                    .withFromBoat(config.routeBoatTeleport() ? config.routeSaveBoatTeleport() : -1)
+                    .withDockFirst(config.routeDockFirst()),
             anything, wilderness != null ? wilderness : config.routeAvoidWilderness(), config.routeSailToLand());
         nameItems();
         from.itemNames = itemNames;
@@ -3283,7 +3285,7 @@ public final class RouteFeature implements TourPanel.Actions {
         final Map<Integer, Shape> masks = new HashMap<>();
         /** Each dot sprite as a picture, made once (the Minimap plugin's colours swap in new sprites). */
         final Map<SpritePixels, BufferedImage> dots = new HashMap<>();
-        BufferedImage flag;
+        BufferedImage flag, hint;
         int foot;
         boolean zoomBack;
         double savedZoom;
@@ -3427,9 +3429,11 @@ public final class RouteFeature implements TourPanel.Actions {
                     dot(d, 2, other.getLocalLocation());
                 }
             }
+            hint(d, view);
             if (flag == null) {
                 var sprites = client.getSprites(client.getIndexSprites(), SpriteID.MAPMARKER, 0);
                 flag = sprites == null ? null : sprites[0].toBufferedImage();
+                hint = sprites == null || sprites.length < 2 ? null : sprites[1].toBufferedImage();
                 // Its pole's foot: the lowest pixel drawn (the last one, row by row), put where the walk ends.
                 for (int i = 0; flag != null && i < flag.getWidth() * flag.getHeight(); i++) {
                     foot = flag.getRGB(i % flag.getWidth(), i / flag.getWidth()) >>> 24 != 0 ? i : foot;
@@ -3658,6 +3662,22 @@ public final class RouteFeature implements TourPanel.Actions {
         }
 
         /** The game's dot sprite (the Minimap plugin's colours when it sets them): 0 item, 1 NPC, 2 player. */
+        /** The game's hint arrow (a clue's spot, an NPC or player to go to) as its minimap draws it: the map marker's arrow. */
+        void hint(Graphics2D g, WorldView view) {
+            if (hint == null || !client.hasHintArrow()) {
+                return;
+            }
+            var npc = client.getHintArrowNpc();
+            var player = client.getHintArrowPlayer();
+            var spot = client.getHintArrowPoint();
+            var local = npc != null ? npc.getLocalLocation() : player != null ? player.getLocalLocation()
+                : spot == null ? null : LocalPoint.fromWorld(view, spot);
+            Point p = local == null ? null : localToMinimap(client, local);
+            if (p != null) {
+                g.drawImage(hint, p.getX() - hint.getWidth() / 2, p.getY() - hint.getHeight() / 2, null);
+            }
+        }
+
         void dot(Graphics2D g, int kind, LocalPoint local) {
             Point p = localToMinimap(client, local);
             var sprites = client.getMapDots();

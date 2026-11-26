@@ -33,8 +33,8 @@ final class HouseTracker {
     boolean featuresChanged;
 
     static boolean isTemplate(int x, int y) {
-        // Where the game copies its rooms from.
-        return x >= 1856 && x <= 2047 && y >= 7040 && y <= 7119;
+        // Where the game copies its rooms from (the newer themes, Wilderness among them, east of 2047).
+        return x >= 1856 && x <= 2111 && y >= 7040 && y <= 7119;
     }
 
     static int portal(int location) {

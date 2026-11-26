@@ -335,6 +335,26 @@ public interface MapConfig extends Config {
         return false;
     }
 
+    @ConfigItem(keyName = "routeBoatTeleport", name = "Teleport from my boat", position = 2, section = planner,
+        description = "Off: at sea the route sails all the way")
+    default boolean routeBoatTeleport() {
+        return true;
+    }
+
+    @ConfigItem(keyName = "routeDockFirst", name = "Dock before teleporting", position = 2, section = planner,
+        description = "Sail to a near dock before teleporting off your boat")
+    default boolean routeDockFirst() {
+        return true;
+    }
+
+    @Range(max = 500)
+    @Units(" tiles")
+    @ConfigItem(keyName = "routeSaveBoatTeleport", name = "Teleport from boat if it saves", position = 15,
+        section = planner, description = "Tiles of sailing it must save; more if you cannot summon or teleport to the boat")
+    default int routeSaveBoatTeleport() {
+        return 150;
+    }
+
     @ConfigItem(keyName = "routeClearOnArrival", name = "Done when arrived", position = 3, section = planner,
         description = "Remove the route a few tiles from its end")
     default boolean routeClearOnArrival() {
