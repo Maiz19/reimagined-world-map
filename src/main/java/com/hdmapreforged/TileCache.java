@@ -481,7 +481,7 @@ class TileCache {
             if (stale != null) {
                 showStale(key, started, stale);
             }
-            Call download = http.newCall(new Request.Builder().url(MapServer.tile(tileVersion, key)).build());
+            Call download = http.newCall(MapServer.request(MapServer.tile(tileVersion, key)));
             calls.add(download);
             download.enqueue(new Callback() {
                 public void onFailure(Call call, IOException e) {

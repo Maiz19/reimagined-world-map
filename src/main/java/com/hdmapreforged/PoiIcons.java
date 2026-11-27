@@ -16,7 +16,7 @@ import java.util.List;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.*;
-import javax.imageio.ImageIO;
+import net.runelite.client.util.ImageUtil;
 
 /** Vector map icons, so they stay sharp at every zoom level and interface scale. */
 class PoiIcons {
@@ -79,14 +79,14 @@ class PoiIcons {
             return null;
         }
         if (PICTURES.putIfAbsent(id, NONE) == null) {
-            var own = PoiIcons.class.getResourceAsStream("pictures/" + id + ".png");
-            if (own != null) {
-                try (own) {
-                    PICTURES.put(id, ImageIO.read(own));
-                } catch (IOException e) {
-                    throw new UncheckedIOException(e);
+            String own = "pictures/" + id + ".png";
+            try (var in = PoiIcons.class.getResourceAsStream(own)) {
+                if (in != null) {
+                    PICTURES.put(id, ImageUtil.loadImageResource(PoiIcons.class, own));
+                    return PICTURES.get(id);
                 }
-                return PICTURES.get(id);
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
             }
             load.accept(id, image -> {
                 if (image == null) {
@@ -224,13 +224,7 @@ class PoiIcons {
 
     /** A type without a game icon, as pixel art of a game icon's size (badges/ holds one picture per type, and the frame). */
     static BufferedImage badge(String name) {
-        return BADGES.computeIfAbsent(name, n -> {
-            try (var in = PoiIcons.class.getResourceAsStream("badges/" + n + ".png")) {
-                return ImageIO.read(in);
-            } catch (IOException e) {
-                throw new UncheckedIOException(e);
-            }
-        });
+        return BADGES.computeIfAbsent(name, n -> ImageUtil.loadImageResource(PoiIcons.class, "badges/" + n + ".png"));
     }
 
     /** {@code ring}: the colour of a pixel ring round the icon, or null. */

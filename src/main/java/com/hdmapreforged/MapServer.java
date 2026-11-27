@@ -49,6 +49,12 @@ class MapServer {
         return url.build();
     }
 
+    /** Every request names the plugin and its repository. */
+    static Request request(HttpUrl url) {
+        return new Request.Builder().url(url)
+            .header("User-Agent", "Reimagined World Map (https://github.com/Maiz19/reimagined-world-map)").build();
+    }
+
     static HttpUrl tile(String version, TileCache.Key key) {
         return url("tiles", version, Integer.toString(key.map), Integer.toString(key.zoom),
             key.plane + "_" + key.x + "_" + key.y + ".png");
@@ -169,7 +175,7 @@ class MapServer {
             callback.accept(fallback);
             return;
         }
-        Call download = http.newCall(new Request.Builder().url(url).build());
+        Call download = http.newCall(request(url));
         calls.add(download);
         download.enqueue(new Callback() {
             public void onFailure(Call call, IOException e) {
