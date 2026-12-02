@@ -52,7 +52,8 @@ class MapView extends JComponent {
     interface Clicks {
         void add(RoundRectangle2D shape, Runnable action, String tooltip);
 
-        default void add(RoundRectangle2D shape, Runnable action, String tooltip, WorldPoint contextPoint) {
+        default void addMarker(RoundRectangle2D shape, Runnable action, String tooltip, WorldPoint contextPoint,
+            BooleanSupplier current) {
             add(shape, action, tooltip);
         }
 
@@ -60,7 +61,7 @@ class MapView extends JComponent {
     }
 
     interface MenuContributor {
-        void contribute(JPopupMenu menu, WorldPoint point);
+        void contribute(JPopupMenu menu, WorldPoint point, BooleanSupplier current);
     }
 
     /** Clickable icons drawn by others (the game's); asked only when none of ours is under the mouse. */
@@ -76,16 +77,20 @@ class MapView extends JComponent {
         }
     }
 
+    static final BooleanSupplier ALWAYS_CURRENT = () -> true;
+
     @RequiredArgsConstructor
     static class Control {
         final RoundRectangle2D shape;
         final Runnable action;
         final String tooltip;
+        final boolean marker;
         /** The actual destination of a marker, even when drawn at the edge of the view. */
         final WorldPoint contextPoint;
+        final BooleanSupplier current;
 
         Control(RoundRectangle2D shape, Runnable action, String tooltip) {
-            this(shape, action, tooltip, null);
+            this(shape, action, tooltip, false, null, ALWAYS_CURRENT);
         }
     }
 
@@ -281,17 +286,22 @@ class MapView extends JComponent {
                 pressedControl = control(e.getPoint());
                 if (pressedControl != null) {
                     pressed = null;
-                    pressedControlPopup = e.isPopupTrigger() && pressedControl.contextPoint != null;
-                    if (pressedControlPopup) {
-                        showContextMenu(e, pressedControl.contextPoint);
-                    }
+                    pressedControlPopup = showControlPopup(e, pressedControl);
                     return;
                 }
                 pressed = lastDrag = e.getPoint();
                 dragging = false;
                 if (e.isPopupTrigger()) {
-                    showContextMenu(e, null);
+                    showContextMenu(e, null, ALWAYS_CURRENT);
                 }
+            }
+
+            boolean showControlPopup(MouseEvent e, Control control) {
+                if (!e.isPopupTrigger() || control.contextPoint == null) {
+                    return false;
+                }
+                showContextMenu(e, control.contextPoint, control.current);
+                return true;
             }
 
             public void mouseDragged(MouseEvent e) {
@@ -322,17 +332,14 @@ class MapView extends JComponent {
                     Control target = pressedControl;
                     pressedControl = null;
                     // Checked against the pressed shape: repaints while the mouse is down make new controls.
-                    if (!pressedControlPopup && target.shape.contains(e.getPoint())) {
-                        if (e.isPopupTrigger() && target.contextPoint != null) {
-                            showContextMenu(e, target.contextPoint);
-                        } else if (e.getButton() == MouseEvent.BUTTON1) {
-                            target.action.run();
-                        }
+                    if (!pressedControlPopup && target.shape.contains(e.getPoint()) && !showControlPopup(e, target)
+                        && e.getButton() == MouseEvent.BUTTON1 && target.current.getAsBoolean()) {
+                        target.action.run();
                     }
                     return;
                 }
                 if (e.isPopupTrigger()) {
-                    showContextMenu(e, null);
+                    showContextMenu(e, null, ALWAYS_CURRENT);
                 } else if (e.getButton() == 4) {
                     // The mouse's own back button.
                     goBack();
@@ -1853,15 +1860,17 @@ class MapView extends JComponent {
         return fromLayers(layer -> layer.hit(p, this));
     }
 
-    /** Painted after the other controls, so those win a click where they overlap. */
+    /** Widgets are drawn after the built-in controls. */
     void paintWidgets(Graphics2D g, List<Control> painted, int bottom) {
         var clicks = new Clicks() {
             public void add(RoundRectangle2D shape, Runnable action, String tooltip) {
                 painted.add(new Control(shape, action, tooltip));
             }
 
-            public void add(RoundRectangle2D shape, Runnable action, String tooltip, WorldPoint contextPoint) {
-                painted.add(new Control(shape, action, tooltip, contextPoint));
+            public void addMarker(RoundRectangle2D shape, Runnable action, String tooltip, WorldPoint contextPoint,
+                BooleanSupplier current) {
+                painted.add(new Control(shape, action, tooltip, true, contextPoint,
+                    current == null ? ALWAYS_CURRENT : current));
             }
 
             public boolean hovered(RoundRectangle2D shape) {
@@ -1874,7 +1883,17 @@ class MapView extends JComponent {
     }
 
     Control control(Point p) {
-        return controls.stream().filter(control -> control.shape.contains(p)).findFirst().orElse(null);
+        Control marker = null;
+        for (var control : controls) {
+            if (control.shape.contains(p)) {
+                if (!control.marker) {
+                    return control;
+                }
+                // The last painted marker is visible over the others at this point.
+                marker = control;
+            }
+        }
+        return marker;
     }
 
     void paintControls(Graphics2D g) {
@@ -2198,7 +2217,7 @@ class MapView extends JComponent {
         return null;
     }
 
-    void showContextMenu(MouseEvent e, WorldPoint contextPoint) {
+    void showContextMenu(MouseEvent e, WorldPoint contextPoint, BooleanSupplier current) {
         var menu = new JPopupMenu();
         var clicked = contextPoint == null ? iconAt(e.getPoint()) : null;
         if (clicked != null) {
@@ -2215,8 +2234,14 @@ class MapView extends JComponent {
         }
         var world = toWorld(e.getPoint());
         menu.add("Center here").addActionListener(a -> {
-            setFollowing(false);
-            animateTo(world.getX(), world.getY(), targetZoom);
+            if (current.getAsBoolean()) {
+                if (contextPoint != null) {
+                    focus(contextPoint);
+                } else {
+                    setFollowing(false);
+                    animateTo(world.getX(), world.getY(), targetZoom);
+                }
+            }
         });
         if (player != null) {
             menu.add("Show my location").addActionListener(a -> centerOnPlayer());
@@ -2225,12 +2250,12 @@ class MapView extends JComponent {
         var point = contextPoint != null ? contextPoint
             : gamePoint(new WorldPoint((int) floor(world.getX()), (int) floor(world.getY()), plane));
         menu.add(t("mvNearest")).addActionListener(a -> {
-            if (listener != null) {
+            if (listener != null && current.getAsBoolean()) {
                 listener.nearestRequested(point);
             }
         });
         for (var contributor : menus) {
-            contributor.contribute(menu, point);
+            contributor.contribute(menu, point, current);
         }
         clueMenu.accept(menu);
         menu.show(this, e.getX(), e.getY());

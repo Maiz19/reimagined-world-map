@@ -41,6 +41,8 @@ import java.util.stream.*;
 import javax.inject.*;
 import javax.swing.*;
 import javax.swing.Timer;
+import javax.swing.event.MenuEvent;
+import javax.swing.event.MenuListener;
 import lombok.*;
 import lombok.extern.slf4j.*;
 import net.runelite.api.*;
@@ -167,17 +169,25 @@ public final class RouteFeature implements TourPanel.Actions {
     /** The Clue Scroll plugin's spots for the clue now and other plugins' world map icons, as the game's map shows them. */
     volatile List<WorldMapPoint> marks = List.of();
     volatile List<WorldPoint> clueLocations = List.of();
+    private volatile Map<WorldPoint, ClueMark> clueMarkCache = Map.of();
     static final Set<String> CORE_POINTS = Set.of("net.runelite.client.plugins.worldmap.MapPoint",
         "net.runelite.client.plugins.party.PartyWorldMapPoint");
     static final String CLUE_POINT = "net.runelite.client.plugins.cluescrolls.ClueScrollWorldMapPoint";
     final WorldMapPointManager worldMapPoints;
 
     static final class ClueMark extends WorldMapPoint {
+        private static final String TOOLTIP = t("rfClue");
+
         ClueMark(WorldMapPoint point) {
             super(point.getWorldPoint(), point.getImage());
             setImagePoint(point.getImagePoint());
-            setTooltip(t("rfClue"));
+            setTooltip(TOOLTIP);
             setSnapToEdge(true);
+        }
+
+        boolean matches(WorldMapPoint point) {
+            return getWorldPoint().equals(point.getWorldPoint()) && getImage() == point.getImage()
+                && Objects.equals(getImagePoint(), point.getImagePoint());
         }
     }
 
@@ -202,7 +212,7 @@ public final class RouteFeature implements TourPanel.Actions {
     /** The last part chosen for this clue, even if its path was cleared. Swing thread. */
     String lastMasterClueText;
     WorldPoint lastClueTarget;
-    volatile WorldPoint shownClueTarget;
+    int shownClueNode = -1;
 
     volatile ExecutorService searches, background;
     volatile MapScreen[] screens = new MapScreen[0];
@@ -274,6 +284,11 @@ public final class RouteFeature implements TourPanel.Actions {
 
     boolean shortestPathOn() {
         return shortestPathName() != null;
+    }
+
+    boolean activeShortestPath() {
+        return pluginManager.getPlugins().stream()
+            .anyMatch(p -> PLUGIN_NAMES.contains(p.getName()) && pluginManager.isPluginActive(p));
     }
 
     /** The plugin on that answers Shortest Path's messages (Shortest Path, or GPS), or null. */
@@ -572,21 +587,35 @@ public final class RouteFeature implements TourPanel.Actions {
             return;
         }
         var other = shortestPathName();
+        boolean externalPlanner = spPlanner();
+        boolean follows = !externalPlanner && config.routeFollowPlugins();
+        var previous = directions;
         directions = path ? message : null;
+        boolean fresh = path ? previous == null || !targets.equals(SpBridge.targets(previous))
+            || !SpBridge.config(message).equals(SpBridge.config(previous)) : previous != null;
+        int accepted = pluginAsked.get();
+        if (externalPlanner && (path ? fresh && other != null : over != null)) {
+            dismissClueRequest();
+        } else if (follows && fresh && tour == null && (path || fromPlugin)) {
+            // Claim a new external route before its comparison is queued behind an older clue's.
+            accepted = acceptFollowedRoute();
+        }
         if (target == null && handedOver != null) {
             forgetHandOver();
             invokeLater(() -> showSp(false));
         } else if (target != null && other != null) {
-            if (spPlanner()) {
-                supersedeClueRoute();
-            }
             handOver(target, SpBridge.path(null, SpBridge.config(message)), false);
         }
-        if (spPlanner() || !config.routeFollowPlugins()) {
+        if (!follows) {
             return;
         }
         var wilderness = path ? noWild(message) : null;
-        invokeLater(() -> follow(targets, wilderness));
+        int revision = accepted;
+        invokeLater(() -> {
+            if (!spPlanner() && config.routeFollowPlugins()) {
+                follow(targets, wilderness, revision);
+            }
+        });
     }
 
     /** Another plugin's last directions (a path message), kept for a change of planner; null after a clear. */
@@ -597,6 +626,13 @@ public final class RouteFeature implements TourPanel.Actions {
      * reached soonest, as Shortest Path plans. No targets: their route, if shown, is cleared.
      */
     void follow(List<WorldPoint> targets, Boolean wilderness) {
+        follow(targets, wilderness, pluginAsked.get());
+    }
+
+    private void follow(List<WorldPoint> targets, Boolean wilderness, int revision) {
+        if (pluginAsked.get() != revision) {
+            return;
+        }
         var c = controller;
         if (c != null && fromPlugin && c.target() >= 0 && targets.equals(followed)
             && Objects.equals(wilderness, pluginWilderness)) {
@@ -604,12 +640,16 @@ public final class RouteFeature implements TourPanel.Actions {
             // count as a new ask, its waits and proof dropped and searched anew.
             return;
         }
-        followed = List.copyOf(targets);
         if (tour != null) {
             // A running custom route goes on; the directions stay kept for after it.
+            followed = List.copyOf(targets);
             return;
         }
-        int asked = pluginAsked.incrementAndGet();
+        int asked = revision + 1;
+        if (!pluginAsked.compareAndSet(revision, asked)) {
+            return;
+        }
+        followed = List.copyOf(targets);
         if (c != null && !targets.isEmpty()) {
             fastest(targets, true, () -> pluginAsked.get() != asked || controller != c, wilderness, best -> {
                 if (tour != null) {
@@ -617,7 +657,7 @@ public final class RouteFeature implements TourPanel.Actions {
                     return;
                 }
                 int to = node(best);
-                supersedeClueRoute();
+                shownClueNode = -1;
                 // A new place shows its steps on the open map, as one asked for here does.
                 bringUp = c.target() != to;
                 fromPlugin = true;
@@ -820,8 +860,7 @@ public final class RouteFeature implements TourPanel.Actions {
 
     /** Any thread: Shortest Path is sent {@code ask}, and its route to {@code target} is drawn. */
     void handOver(WorldPoint target, PluginMessage ask, boolean up) {
-        forgetHandOver();
-        handedOver = target;
+        setHandOver(target, false);
         // Shortest Path reads the player's position when a message arrives: client thread.
         clientThread.invokeLater(() -> eventBus.post(sent = ask));
         invokeLater(() -> showSp(up));
@@ -847,7 +886,24 @@ public final class RouteFeature implements TourPanel.Actions {
         showSp(false);
     }
 
-    void forgetHandOver() {
+    boolean clueHandOver;
+
+    synchronized void setHandOver(WorldPoint target, boolean automaticClue) {
+        forgetHandOver();
+        clueHandOver = automaticClue;
+        handedOver = target;
+    }
+
+    synchronized boolean forgetClueHandOver() {
+        if (!clueHandOver) {
+            return false;
+        }
+        forgetHandOver();
+        return true;
+    }
+
+    synchronized void forgetHandOver() {
+        clueHandOver = false;
         handedOver = null;
         spJumps = List.of();
         spWalks = List.of();
@@ -956,6 +1012,7 @@ public final class RouteFeature implements TourPanel.Actions {
     /** The plugin makes a new RouteFeature for each start: only what reaches outside it is undone here. */
     void stop() {
         loads.incrementAndGet();
+        clueRequest = null;
         eventBus.unregister(this);
         eventBus.unregister(yourHouse);
         eventBus.unregister(fairyRingLog);
@@ -989,7 +1046,7 @@ public final class RouteFeature implements TourPanel.Actions {
         source = null;
         walker = null;
         yourHouse.setCollision(null);
-        if (handedOver != null) {
+        if (!forgetClueHandOver() && handedOver != null) {
             // Else Shortest Path keeps drawing it, with no Clear path here after a restart.
             clientThread.invokeLater(() -> eventBus.post(clear()));
         }
@@ -1002,9 +1059,9 @@ public final class RouteFeature implements TourPanel.Actions {
         itemNames = null;
         named = null;
         marks = List.of();
+        clueMarkCache = Map.of();
         clueLocations = List.of();
         clueStep = NO_CLUE;
-        clueRequest = null;
         tour = null;
         clientThread.invokeLater(yourHouse::forget);
     }
@@ -1035,39 +1092,64 @@ public final class RouteFeature implements TourPanel.Actions {
         }
         var cluePlugin = activeCluePlugin();
         var clue = cluePlugin == null ? null : cluePlugin.getClue();
-        boolean master = clue instanceof ThreeStepCrypticClue;
-        boolean hotCold = clue instanceof HotColdClue;
-        // RuneLite can leave old markers behind when the current clue's location list becomes empty.
-        Set<WorldPoint> currentLocations = master
-            ? new HashSet<>(Arrays.asList(((ThreeStepCrypticClue) clue).getLocations(cluePlugin)))
-            : hotCold ? new HashSet<>(Arrays.asList(((HotColdClue) clue).getLocations(cluePlugin))) : null;
-        var found = new ArrayList<WorldMapPoint>();
+        var master = clue instanceof ThreeStepCrypticClue ? (ThreeStepCrypticClue) clue : null;
+        var hotCold = clue instanceof HotColdClue ? (HotColdClue) clue : null;
+        boolean hasLiveLocations = master != null || hotCold != null;
         var clues = new LinkedHashSet<WorldPoint>();
-        // Other plugins' icons (Slayer task spots, Quest Helper) and the Clue Scroll plugin's spot for the clue now:
-        // the list is not public, removeIf only reads it here. RuneLite's own World Map and Party icons are left out.
+        // RuneLite may retain markers from earlier readings or completed parts. Read live destinations for these clues.
+        if (master != null) {
+            Collections.addAll(clues, master.getLocations(cluePlugin));
+        } else if (hotCold != null) {
+            var confirmed = hotCold.getLocation();
+            if (confirmed != null) {
+                clues.add(confirmed);
+            } else {
+                Collections.addAll(clues, hotCold.getLocations(cluePlugin));
+            }
+        }
+        clues.remove(null);
+
+        var raw = new ArrayList<WorldMapPoint>();
+        // The manager has no public getter. Collect references inside removeIf and process them outside its lock.
         worldMapPoints.removeIf(point -> {
+            raw.add(point);
+            return false;
+        });
+        var previousMarks = clueMarkCache;
+        var found = new ArrayList<WorldMapPoint>(raw.size());
+        for (var point : raw) {
             if (CLUE_POINT.equals(point.getClass().getName())) {
                 var location = point.getWorldPoint();
-                if (location != null && (currentLocations == null || currentLocations.contains(location))) {
-                    clues.add(location);
-                    found.add(new ClueMark(point));
+                if (location == null || hasLiveLocations && !clues.contains(location)) {
+                    continue;
                 }
+                if (!hasLiveLocations) {
+                    clues.add(location);
+                }
+                var previous = previousMarks.get(location);
+                found.add(previous != null && previous.matches(point) ? previous : new ClueMark(point));
             } else if (!CORE_POINTS.contains(point.getClass().getName())) {
                 found.add(point);
             }
-            return false;
-        });
-        clueLocations = List.copyOf(clues);
-        Set<WorldPoint> targets = clues.size() == 1 || master ? unmodifiableSet(clues) : Set.of();
-        if (hotCold && ((HotColdClue) clue).getLocation() != null) {
-            targets = Set.of(((HotColdClue) clue).getLocation());
         }
+        var shownClues = clueLocations;
+        if (clues.size() != shownClues.size() || !clues.containsAll(shownClues)) {
+            clueLocations = List.copyOf(clues);
+        }
+        Set<WorldPoint> targets = clues.size() == 1 || master != null ? unmodifiableSet(clues) : Set.of();
         // Opening the same scroll again can recreate its markers. Only changed destinations ask for another path.
         if (!clueStep.targets.equals(targets)) {
             clueStep = targets.isEmpty() ? NO_CLUE
-                : new ClueStep(master ? ((ThreeStepCrypticClue) clue).getText() : null, targets);
+                : new ClueStep(master == null ? null : master.getText(), targets);
         }
         if (!found.equals(marks)) {
+            var cache = new HashMap<WorldPoint, ClueMark>();
+            for (var mark : found) {
+                if (mark instanceof ClueMark) {
+                    cache.put(mark.getWorldPoint(), (ClueMark) mark);
+                }
+            }
+            clueMarkCache = Map.copyOf(cache);
             marks = List.copyOf(found);
             repaint();
         }
@@ -1565,6 +1647,7 @@ public final class RouteFeature implements TourPanel.Actions {
             hdMinimap.zoomBack = false;
         } else if (event.getGameState() == GameState.LOGIN_SCREEN) {
             clueLocations = List.of();
+            clueMarkCache = Map.of();
             marks = marks.stream().filter(mark -> !(mark instanceof ClueMark)).collect(toUnmodifiableList());
             clueStep = NO_CLUE;
             clueRequest = null;
@@ -1605,6 +1688,7 @@ public final class RouteFeature implements TourPanel.Actions {
             return;
         }
         if ("routePlanner".equals(key)) {
+            clueRequest = null;
             warnBoth(true);
             // The other planner's route would stay with no way to clear it. Our own hand-over (the first route
             // choosing Shortest Path) is kept.
@@ -1614,7 +1698,8 @@ public final class RouteFeature implements TourPanel.Actions {
                 if (routing()) {
                     c.clear();
                 }
-                if (handedOver != null && !spPlanner()) {
+                shownClueNode = -1;
+                if (!forgetClueHandOver() && handedOver != null && !spPlanner()) {
                     handOverClear();
                 }
                 if (handedOver != null) {
@@ -1864,12 +1949,23 @@ public final class RouteFeature implements TourPanel.Actions {
      */
     void fastest(List<WorldPoint> places, boolean plan, BooleanSupplier stale, Boolean wilderness,
         Consumer<WorldPoint> chosen) {
-        fastest(places, plan, false, stale, wilderness, chosen);
+        fastest(places, plan, false, stale, wilderness, (point, cancelled) -> {
+            if (point != null && !cancelled && !stale.getAsBoolean()) {
+                chosen.accept(point);
+            }
+        });
     }
 
-    /** With reachableOnly, null means none of the compared routes reached its destination. */
+    @RequiredArgsConstructor
+    private static final class DestinationChoice {
+        final WorldPoint target;
+    }
+
+    private static final DestinationChoice CANCELLED_CHOICE = new DestinationChoice(null);
+
+    /** Strict comparisons use the virtual house start and always report completion to their owner. */
     void fastest(List<WorldPoint> places, boolean plan, boolean reachableOnly, BooleanSupplier stale,
-        Boolean wilderness, Consumer<WorldPoint> chosen) {
+        Boolean wilderness, BiConsumer<WorldPoint, Boolean> completed) {
         int from = start;
         var pool = background;
         Pathfinder pathfinder = walker;
@@ -1880,22 +1976,27 @@ public final class RouteFeature implements TourPanel.Actions {
             nearest.sort(Comparator.comparingLong(p -> Tour.away(p, me)));
         }
         if (nearest.isEmpty()) {
+            completed.accept(null, false);
             return;
         }
-        if (from < 0 || pool == null || pathfinder == null || !plan || nearest.size() == 1) {
-            chosen.accept(reachableOnly ? null : nearest.get(0));
+        if (from < (reachableOnly ? -1 : 0) || pool == null || pathfinder == null || !plan || nearest.size() == 1) {
+            completed.accept(reachableOnly ? null : nearest.get(0), reachableOnly);
             return;
         }
         var leftOut = leftOut();
         toast("Finding the fastest…");
         if (!inBackground(pool, () -> {
-            var candidates = candidates(nearest, nearest.stream().mapToInt(this::node).toArray(),
-                request(from, node(nearest.get(0)), false, false, leftOut, state, wilderness));
+            if (stale.getAsBoolean()) {
+                return CANCELLED_CHOICE;
+            }
+            var candidates = nearest.size() <= FASTEST_OF / 2 ? nearest
+                : candidates(nearest, nearest.stream().mapToInt(this::node).toArray(),
+                    request(from, node(nearest.get(0)), false, false, leftOut, state, wilderness));
             WorldPoint best = reachableOnly ? null : nearest.get(0);
             int bestCost = Integer.MAX_VALUE;
             for (var p : candidates) {
                 if (stale.getAsBoolean()) {
-                    return null;
+                    return CANCELLED_CHOICE;
                 }
                 int to = node(p);
                 // Weighed as the route there will be: past a bank too.
@@ -1916,13 +2017,11 @@ public final class RouteFeature implements TourPanel.Actions {
                     bestCost = route.cost;
                 }
             }
-            return best;
+            return stale.getAsBoolean() ? CANCELLED_CHOICE : new DestinationChoice(best);
         }, found -> {
-            if ((found != null || reachableOnly) && !stale.getAsBoolean()) {
-                chosen.accept(found);
-            }
+            completed.accept(found == null ? null : found.target, found == CANCELLED_CHOICE);
         })) {
-            chosen.accept(reachableOnly ? null : nearest.get(0));
+            completed.accept(reachableOnly ? null : nearest.get(0), reachableOnly);
         }
     }
 
@@ -1958,18 +2057,32 @@ public final class RouteFeature implements TourPanel.Actions {
         }
     }
 
-    /** Manual routes and accepted directions from other plugins take precedence for the current clue step. */
-    void supersedeClueRoute() {
+    /** A later route intent takes precedence for the current clue step. */
+    synchronized void dismissClueRequest() {
         handledClueStep = clueStep;
         clueRequest = null;
-        shownClueTarget = null;
     }
 
-    boolean currentClueRequest(ClueRequest request) {
-        return request == clueRequest && request.step == clueStep && config.routeClueSteps()
-            && request.externalPlanner == spPlanner() && request.controller == controller
-            && (!request.externalPlanner || shortestPathOn())
-            && tour == null && start >= 0;
+    private synchronized int acceptFollowedRoute() {
+        dismissClueRequest();
+        return pluginAsked.incrementAndGet();
+    }
+
+    synchronized void supersedeClueRoute() {
+        dismissClueRequest();
+        shownClueNode = -1;
+        pluginAsked.incrementAndGet();
+    }
+
+    boolean isCurrentClueRequest(ClueRequest request) {
+        return request == clueRequest && request.step == clueStep && request.step != handledClueStep
+            && config.routeClueSteps() && request.externalPlanner == spPlanner()
+            && (request.externalPlanner || request.controller == controller);
+    }
+
+    boolean canRouteClue(ClueRequest request) {
+        return tour == null && start >= -1
+            && (request.externalPlanner ? activeShortestPath() : request.controller != null);
     }
 
     void routeClueStep() {
@@ -1990,51 +2103,109 @@ public final class RouteFeature implements TourPanel.Actions {
             handledClueStep = step;
             return;
         }
-        boolean external = spPlanner();
-        var planner = controller;
-        if (start < 0 || (external ? !shortestPathOn() : planner == null)) {
-            return;
-        }
         var pending = clueRequest;
-        if (pending != null && currentClueRequest(pending)) {
+        if (pending != null && isCurrentClueRequest(pending)) {
             return;
         }
-        var request = new ClueRequest(step, planner, external);
+        var request = new ClueRequest(step, controller, spPlanner());
+        if (!canRouteClue(request)) {
+            return;
+        }
         clueRequest = request;
-        boolean compareRoutes = !external && step.targets.size() > 1;
-        fastest(List.copyOf(step.targets), compareRoutes, compareRoutes, () -> !currentClueRequest(request), null,
-            target -> {
-                if (!currentClueRequest(request)) {
-                    return;
-                }
-                clueRequest = null;
-                handledClueStep = step;
-                lastMasterClueText = step.masterText;
-                lastClueTarget = target;
-                if (target == null) {
-                    clearCluePath();
-                    return;
-                }
-                shownClueTarget = target;
+        if (step.targets.size() == 1) {
+            finishClueSearch(request, step.targets.iterator().next(), false);
+        } else {
+            boolean compareRoutes = !request.externalPlanner;
+            fastest(List.copyOf(step.targets), compareRoutes, compareRoutes, () -> !isCurrentClueRequest(request), null,
+                (target, cancelled) -> finishClueSearch(request, target, cancelled));
+        }
+    }
+
+    /** Retire the matching comparison even if its result cannot be applied now. Swing thread. */
+    void finishClueSearch(ClueRequest request, WorldPoint target, boolean cancelled) {
+        if (request != clueRequest) {
+            return;
+        }
+        if (cancelled || !isCurrentClueRequest(request) || !canRouteClue(request)) {
+            clueRequest = null;
+            return;
+        }
+        if (request.externalPlanner && target != null) {
+            handOverClue(request, target);
+            return;
+        }
+        if (!claimOwnClueRoute(request, target)) {
+            return;
+        }
+        if (target == null) {
+            clearCluePath();
+        } else {
+            newRoute();
+            shownClueNode = node(target);
+            request.controller.setTarget(shownClueNode);
+        }
+    }
+
+    private synchronized boolean claimOwnClueRoute(ClueRequest request, WorldPoint target) {
+        if (request != clueRequest) {
+            return false;
+        }
+        boolean current = isCurrentClueRequest(request) && canRouteClue(request);
+        clueRequest = null;
+        if (current) {
+            rememberClueSelection(request.step, target);
+            if (target != null) {
                 pluginAsked.incrementAndGet();
-                setRouteTarget(target);
+            }
+        }
+        return current;
+    }
+
+    void rememberClueSelection(ClueStep step, WorldPoint target) {
+        handledClueStep = step;
+        lastMasterClueText = step.masterText;
+        lastClueTarget = target;
+    }
+
+    void handOverClue(ClueRequest request, WorldPoint target) {
+        clientThread.invokeLater(() -> {
+            boolean sentClue = claimClueHandOver(request, target);
+            if (sentClue) {
+                eventBus.post(sent = SpBridge.path(target, Map.of()));
+            }
+            invokeLater(() -> {
+                if (request == clueRequest) {
+                    if (sentClue && isCurrentClueRequest(request)) {
+                        rememberClueSelection(request.step, target);
+                    }
+                    clueRequest = null;
+                }
+                if (sentClue && handedOver == target) {
+                    showSp(true);
+                }
             });
+        });
+    }
+
+    private synchronized boolean claimClueHandOver(ClueRequest request, WorldPoint target) {
+        if (!isCurrentClueRequest(request) || !canRouteClue(request)
+            || client.getGameState() != GameState.LOGGED_IN || client.getLocalPlayer() == null) {
+            return false;
+        }
+        setHandOver(target, true);
+        return true;
     }
 
     /** Remove an obsolete clue path only while the route still belongs to the clue. Swing thread. */
     void clearCluePath() {
-        var target = shownClueTarget;
-        shownClueTarget = null;
-        if (target == null) {
-            return;
-        }
+        int target = shownClueNode;
+        shownClueNode = -1;
         var planner = controller;
-        if (planner != null && planner.target() == node(target)) {
+        if (target >= 0 && planner != null && planner.target() == target) {
             planner.clear();
         }
-        // A later external request can name the same tile using its own target object.
-        if (target == handedOver) {
-            handOverClear();
+        if (forgetClueHandOver()) {
+            showSp(false);
         }
     }
 
@@ -2062,22 +2233,29 @@ public final class RouteFeature implements TourPanel.Actions {
         routeAvoid.clear();
     }
 
-    void contribute(JPopupMenu popup, WorldPoint point) {
+    void contribute(JPopupMenu popup, WorldPoint point, BooleanSupplier current) {
         // Before the entries are made, so they name the planner that will be used.
         choosePlannerOnce();
         var c = controller;
         // The entry used most at the top of the menu (#20), Clear path under it.
         boolean theirs = spPlanner();
         item(popup, 0, theirs ? t("rfPathSp") : c == null ? t("rfPathLoading") : "Path to here",
-            () -> routeTo(point)).setEnabled(theirs || c != null);
+            () -> {
+                if (current.getAsBoolean()) {
+                    routeTo(point);
+                }
+            }).setEnabled(theirs || c != null);
         int at = 1;
         if (handedOver != null || routing()) {
             item(popup, at++, tour != null ? "Stop custom route" : "Clear path", this::clearRoute);
         }
         popup.insert(new JPopupMenu.Separator(), at);
         popup.addSeparator();
-        item(popup, "Add to custom route", () -> addStop(Stop.place(placeName(point), point)))
-            .setToolTipText(t("addStopTip", editingName()));
+        item(popup, "Add to custom route", () -> {
+            if (current.getAsBoolean()) {
+                addStop(Stop.place(placeName(point), point));
+            }
+        }).setToolTipText(t("addStopTip", editingName()));
         item(popup, "Custom routes...", () -> forScreens(MapScreen::openTours)).setToolTipText(t("toursTip"));
         item(popup, "Your house...", yourHouse::openHouse).setToolTipText(t("houseTip"));
     }
@@ -2097,6 +2275,14 @@ public final class RouteFeature implements TourPanel.Actions {
 
         var choices = new JMenu(title);
         popup.add(choices);
+        if (locations.size() > CLUES_PER_MENU) {
+            for (int first = 0; first < locations.size(); first += CLUES_PER_MENU) {
+                int end = min(first + CLUES_PER_MENU, locations.size());
+                choices.add(clueMenuGroup(screen, locations.subList(first, end), first, end));
+            }
+            return;
+        }
+
         var names = locations.stream().map(screen::placeName).collect(toList());
         var counts = new HashMap<String, Integer>();
         for (String name : names) {
@@ -2104,20 +2290,42 @@ public final class RouteFeature implements TourPanel.Actions {
                 counts.merge(name, 1, Integer::sum);
             }
         }
-        JMenu group = choices;
         for (int i = 0; i < locations.size(); i++) {
-            if (locations.size() > CLUES_PER_MENU && i % CLUES_PER_MENU == 0) {
-                group = new JMenu(t("rfClueRange", i + 1, min(i + CLUES_PER_MENU, locations.size())));
-                choices.add(group);
-            }
             var point = locations.get(i);
             String name = names.get(i);
-            String coordinates = t("rfClueCoordinates", point.getX(), point.getY(), point.getPlane());
-            var entry = plainItem(name == null ? coordinates : counts.get(name) == 1 ? name
-                : name + " (" + coordinates + ")");
-            entry.addActionListener(event -> focusClue(screen.view, point));
-            group.add(entry);
+            choices.add(clueMenuItem(screen.view, point, name, name == null || counts.get(name) > 1));
         }
+    }
+
+    private JMenu clueMenuGroup(MapScreen screen, List<WorldPoint> locations, int first, int end) {
+        var group = new JMenu(t("rfClueRange", first + 1, end));
+        group.addMenuListener(new MenuListener() {
+            @Override
+            public void menuSelected(MenuEvent event) {
+                group.removeMenuListener(this);
+                for (var point : locations) {
+                    group.add(clueMenuItem(screen.view, point, screen.placeName(point), true));
+                }
+            }
+
+            @Override
+            public void menuDeselected(MenuEvent event) { }
+
+            @Override
+            public void menuCanceled(MenuEvent event) { }
+        });
+        return group;
+    }
+
+    private JMenuItem clueMenuItem(MapView view, WorldPoint point, String name, boolean showCoordinates) {
+        String label = name;
+        if (showCoordinates) {
+            String coordinates = t("rfClueCoordinates", point.getX(), point.getY(), point.getPlane());
+            label = name == null ? coordinates : name + " (" + coordinates + ")";
+        }
+        var entry = plainItem(label);
+        entry.addActionListener(event -> focusClue(view, point));
+        return entry;
     }
 
     void focusClue(MapView view, WorldPoint point) {
@@ -2337,14 +2545,16 @@ public final class RouteFeature implements TourPanel.Actions {
     /** Stops a custom route and clears the route, also Shortest Path's. */
     public void clearRoute() {
         supersedeClueRoute();
-        clearCurrentRoute();
+        clearCurrentRoute(true);
     }
 
-    void clearCurrentRoute() {
+    void clearCurrentRoute(boolean explicit) {
         var c = controller;
         stopTour();
         Optional.ofNullable(c).ifPresent(RouteController::clear);
-        if (handedOver != null) {
+        if (!explicit && forgetClueHandOver()) {
+            showSp(false);
+        } else if (handedOver != null) {
             handOverClear();
         }
     }
@@ -2367,7 +2577,7 @@ public final class RouteFeature implements TourPanel.Actions {
             running.index = 0;
         } else if (running.index >= running.tour.stops.size()) {
             fadeOut(walkedAhead(ahead));
-            clearCurrentRoute();
+            clearCurrentRoute(false);
             toast("\"" + running.tour.name + "\" done");
             // Another plugin's directions kept while it ran are followed now.
             followAgain();
@@ -2393,7 +2603,7 @@ public final class RouteFeature implements TourPanel.Actions {
         if (to == null) {
             // A kind with no place yet (icons not loaded): skipped. A loop of only such stops ends.
             if (++running.skipped > running.tour.stops.size()) {
-                clearCurrentRoute();
+                clearCurrentRoute(false);
                 return;
             }
             nextStop(from);
@@ -2937,9 +3147,14 @@ public final class RouteFeature implements TourPanel.Actions {
                 int top = (int) spot.getY() - (anchor == null ? h / 2 : anchor.getY());
                 to = to >= 0 && worldPoint(to).distanceTo(point) <= 2 ? -1 : to;
                 g.drawImage(icon, left, top, null);
-                clicks.add(new RoundRectangle2D.Double(left, top, w, h, 8, 8), () -> view.focus(point),
-                    mark.getTooltip() != null ? mark.getTooltip() : mark.getName(),
-                    mark instanceof ClueMark ? point : null);
+                var shape = new RoundRectangle2D.Double(left, top, w, h, 8, 8);
+                String tooltip = mark.getTooltip() != null ? mark.getTooltip() : mark.getName();
+                if (mark instanceof ClueMark) {
+                    clicks.addMarker(shape, () -> focusClue(view, point), tooltip, point,
+                        () -> clueLocations.contains(point));
+                } else {
+                    clicks.addMarker(shape, () -> view.focus(point), tooltip, null, null);
+                }
             }
         }
         int at = to;
@@ -2969,8 +3184,8 @@ public final class RouteFeature implements TourPanel.Actions {
         PlayerMarker.pointer(g, view.text, x, y, angle, DESTINATION_SCALE, isSea(to) ? SEA_END : END, null);
         var point = worldPoint(to);
         double r = 13 * DESTINATION_SCALE;
-        clicks.add(new RoundRectangle2D.Double(x - r, y - r, 2 * r, 2 * r, 8, 8), () -> view.focus(point),
-            t("rfDestination"));
+        clicks.addMarker(new RoundRectangle2D.Double(x - r, y - r, 2 * r, 2 * r, 8, 8), () -> view.focus(point),
+            t("rfDestination"), null, null);
     }
 
     /** Whether a step is named on its tile in the game: not a teleport, which is cast anywhere (said over the head). */
