@@ -53,7 +53,7 @@ class MapView extends JComponent {
         void add(RoundRectangle2D shape, Runnable action, String tooltip);
 
         default void addMarker(RoundRectangle2D shape, Runnable action, String tooltip, WorldPoint contextPoint,
-            BooleanSupplier current) {
+            WorldPoint plannerPoint, BooleanSupplier current) {
             add(shape, action, tooltip);
         }
 
@@ -61,7 +61,7 @@ class MapView extends JComponent {
     }
 
     interface MenuContributor {
-        void contribute(JPopupMenu menu, WorldPoint point, BooleanSupplier current);
+        void contribute(JPopupMenu menu, WorldPoint point, WorldPoint plannerPoint, BooleanSupplier current);
     }
 
     /** Clickable icons drawn by others (the game's); asked only when none of ours is under the mouse. */
@@ -87,10 +87,12 @@ class MapView extends JComponent {
         final boolean marker;
         /** The actual destination of a marker, even when drawn at the edge of the view. */
         final WorldPoint contextPoint;
+        /** The coordinates of the same destination in the external planner. */
+        final WorldPoint plannerPoint;
         final BooleanSupplier current;
 
         Control(RoundRectangle2D shape, Runnable action, String tooltip) {
-            this(shape, action, tooltip, false, null, ALWAYS_CURRENT);
+            this(shape, action, tooltip, false, null, null, ALWAYS_CURRENT);
         }
     }
 
@@ -292,15 +294,19 @@ class MapView extends JComponent {
                 pressed = lastDrag = e.getPoint();
                 dragging = false;
                 if (e.isPopupTrigger()) {
-                    showContextMenu(e, null, ALWAYS_CURRENT);
+                    showContextMenu(e, null, null, ALWAYS_CURRENT);
                 }
             }
 
             boolean showControlPopup(MouseEvent e, Control control) {
-                if (!e.isPopupTrigger() || control.contextPoint == null) {
+                if (!e.isPopupTrigger() || !control.marker) {
                     return false;
                 }
-                showContextMenu(e, control.contextPoint, control.current);
+                var target = control.contextPoint == null ? popupMarkerAt(e.getPoint()) : control;
+                if (target == null) {
+                    return false;
+                }
+                showContextMenu(e, target.contextPoint, target.plannerPoint, target.current);
                 return true;
             }
 
@@ -339,7 +345,7 @@ class MapView extends JComponent {
                     return;
                 }
                 if (e.isPopupTrigger()) {
-                    showContextMenu(e, null, ALWAYS_CURRENT);
+                    showContextMenu(e, null, null, ALWAYS_CURRENT);
                 } else if (e.getButton() == 4) {
                     // The mouse's own back button.
                     goBack();
@@ -1868,8 +1874,8 @@ class MapView extends JComponent {
             }
 
             public void addMarker(RoundRectangle2D shape, Runnable action, String tooltip, WorldPoint contextPoint,
-                BooleanSupplier current) {
-                painted.add(new Control(shape, action, tooltip, true, contextPoint,
+                WorldPoint plannerPoint, BooleanSupplier current) {
+                painted.add(new Control(shape, action, tooltip, true, contextPoint, plannerPoint,
                     current == null ? ALWAYS_CURRENT : current));
             }
 
@@ -1890,6 +1896,17 @@ class MapView extends JComponent {
                     return control;
                 }
                 // The last painted marker is visible over the others at this point.
+                marker = control;
+            }
+        }
+        return marker;
+    }
+
+    private Control popupMarkerAt(Point point) {
+        Control marker = null;
+        // A route arrow can cover the clue's hit area without providing a popup of its own.
+        for (var control : controls) {
+            if (control.contextPoint != null && control.shape.contains(point)) {
                 marker = control;
             }
         }
@@ -2217,7 +2234,7 @@ class MapView extends JComponent {
         return null;
     }
 
-    void showContextMenu(MouseEvent e, WorldPoint contextPoint, BooleanSupplier current) {
+    void showContextMenu(MouseEvent e, WorldPoint contextPoint, WorldPoint plannerPoint, BooleanSupplier current) {
         var menu = new JPopupMenu();
         var clicked = contextPoint == null ? iconAt(e.getPoint()) : null;
         if (clicked != null) {
@@ -2255,8 +2272,9 @@ class MapView extends JComponent {
                 listener.nearestRequested(point);
             }
         });
+        var routePoint = plannerPoint == null ? point : plannerPoint;
         for (var contributor : menus) {
-            contributor.contribute(menu, point, current);
+            contributor.contribute(menu, point, routePoint, current);
         }
         menu.show(this, e.getX(), e.getY());
     }

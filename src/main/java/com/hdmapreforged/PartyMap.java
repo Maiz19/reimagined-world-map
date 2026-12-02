@@ -105,7 +105,7 @@ public class PartyMap {
             for (var view : maps) {
                 var widget = new FriendsWidget(this, view, new MemberPages(this), view::repaint);
                 view.addOverlay(overlay);
-                view.menus.add((popup, point, current) -> contribute(popup, view));
+                view.menus.add((popup, point, plannerPoint, current) -> contribute(popup, view));
                 view.clickCatcher = (at, projection) -> {
                     long best = memberAt(at, projection);
                     if (best < 0) {
