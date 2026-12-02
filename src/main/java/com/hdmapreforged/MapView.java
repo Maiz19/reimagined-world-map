@@ -2246,6 +2246,7 @@ class MapView extends JComponent {
         if (player != null) {
             menu.add("Show my location").addActionListener(a -> centerOnPlayer());
         }
+        clueMenu.accept(menu);
         // A route or stop goes to the game's own spot, which the map may draw elsewhere (Dagannoth Kings' lair).
         var point = contextPoint != null ? contextPoint
             : gamePoint(new WorldPoint((int) floor(world.getX()), (int) floor(world.getY()), plane));
@@ -2257,7 +2258,6 @@ class MapView extends JComponent {
         for (var contributor : menus) {
             contributor.contribute(menu, point, current);
         }
-        clueMenu.accept(menu);
         menu.show(this, e.getX(), e.getY());
     }
 }
