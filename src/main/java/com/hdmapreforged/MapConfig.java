@@ -317,6 +317,12 @@ public interface MapConfig extends Config {
         return false;
     }
 
+    @ConfigItem(keyName = "routeClueSteps", name = "Automatically route to clue steps", position = 11, section = route,
+        description = "Draw a route when RuneLite identifies a new clue destination")
+    default boolean routeClueSteps() {
+        return false;
+    }
+
     @ConfigItem(keyName = "routeTeleports", name = "Use teleports", position = 0, section = planner,
         description = "Those whose runes or item you carry")
     default boolean routeTeleports() {
