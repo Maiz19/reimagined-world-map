@@ -163,10 +163,20 @@ public final class RouteFeature implements TourPanel.Actions {
     final List<Overlay> overlays = List.of(new GameOverlay(), new MinimapOverlay(), new ItemsOverlay(), hdMinimap);
     /** The Clue Scroll plugin's spots for the clue now and other plugins' world map icons, as the game's map shows them. */
     volatile List<WorldMapPoint> marks = List.of();
+    volatile List<WorldPoint> clueLocations = List.of();
     static final Set<String> CORE_POINTS = Set.of("net.runelite.client.plugins.worldmap.MapPoint",
         "net.runelite.client.plugins.party.PartyWorldMapPoint");
     static final String CLUE_POINT = "net.runelite.client.plugins.cluescrolls.ClueScrollWorldMapPoint";
     final WorldMapPointManager worldMapPoints;
+
+    static final class ClueMark extends WorldMapPoint {
+        ClueMark(WorldMapPoint point) {
+            super(point.getWorldPoint(), point.getImage());
+            setImagePoint(point.getImagePoint());
+            setTooltip(t("rfClue"));
+            setSnapToEdge(true);
+        }
+    }
 
     volatile ExecutorService searches, background;
     volatile MapScreen[] screens = new MapScreen[0];
@@ -824,6 +834,7 @@ public final class RouteFeature implements TourPanel.Actions {
             // The destination's arrow.
             screen.view.addWidget((g, w, h, bottom, clicks) -> paintDestination(screen.view, g, clicks));
             screen.view.menus.add(this::contribute);
+            screen.view.clueMenu = popup -> contributeClues(popup, screen);
             screen.card.setRouter(this::routeTo);
             screen.view.router = this::routeTo;
             screen.setStopAdder(this::addStop);
@@ -958,6 +969,7 @@ public final class RouteFeature implements TourPanel.Actions {
         itemNames = null;
         named = null;
         marks = List.of();
+        clueLocations = List.of();
         tour = null;
         clientThread.invokeLater(yourHouse::forget);
     }
@@ -980,25 +992,36 @@ public final class RouteFeature implements TourPanel.Actions {
         return portal < 0 ? null : worldPoint(portal);
     }
 
-    void tick(WorldPoint location) {
-        ticks++;
+    // Read after RuneLite's Clue Scroll GameTick handler has published this tick's destinations.
+    @Subscribe(priority = -1)
+    public void onGameTick(GameTick event) {
+        if (client.getGameState() != GameState.LOGGED_IN) {
+            return;
+        }
         var found = new ArrayList<WorldMapPoint>();
+        var clues = new LinkedHashSet<WorldPoint>();
         // Other plugins' icons (Slayer task spots, Quest Helper) and the Clue Scroll plugin's spot for the clue now:
         // the list is not public, removeIf only reads it here. RuneLite's own World Map and Party icons are left out.
         worldMapPoints.removeIf(point -> {
             if (CLUE_POINT.equals(point.getClass().getName())) {
-                // The clue's picture as the game's map shows it, with a tooltip saying what it is.
-                found.add(WorldMapPoint.builder().worldPoint(point.getWorldPoint()).image(point.getImage())
-                    .imagePoint(point.getImagePoint()).tooltip(t("rfClue")).snapToEdge(true).build());
+                if (point.getWorldPoint() != null) {
+                    clues.add(point.getWorldPoint());
+                    found.add(new ClueMark(point));
+                }
             } else if (!CORE_POINTS.contains(point.getClass().getName())) {
                 found.add(point);
             }
             return false;
         });
+        clueLocations = List.copyOf(clues);
         if (!found.equals(marks)) {
-            marks = found;
+            marks = List.copyOf(found);
             repaint();
         }
+    }
+
+    void tick(WorldPoint location) {
+        ticks++;
         var before = lastLocation;
         lastLocation = location;
         if (closedBank) {
@@ -1476,6 +1499,9 @@ public final class RouteFeature implements TourPanel.Actions {
             // The game starts the minimap zoom afresh in a new session or world: the saved one goes back on.
             hdMinimap.zoomBack = false;
         } else if (event.getGameState() == GameState.LOGIN_SCREEN) {
+            clueLocations = List.of();
+            marks = marks.stream().filter(mark -> !(mark instanceof ClueMark)).collect(toUnmodifiableList());
+            repaint();
             start = -2;
             state = PlayerState.UNKNOWN;
             atBank = changedAtBank = false;
@@ -1887,6 +1913,50 @@ public final class RouteFeature implements TourPanel.Actions {
             .setToolTipText(t("addStopTip", editingName()));
         item(popup, "Custom routes...", () -> forScreens(MapScreen::openTours)).setToolTipText(t("toursTip"));
         item(popup, "Your house...", yourHouse::openHouse).setToolTipText(t("houseTip"));
+    }
+
+    static final int CLUES_PER_MENU = 12;
+
+    void contributeClues(JPopupMenu popup, MapScreen screen) {
+        var locations = clueLocations;
+        if (locations.isEmpty() || screen.view.maps() == null) {
+            return;
+        }
+        String title = t("rfCenterClue");
+        if (locations.size() == 1) {
+            item(popup, title, () -> focusClue(screen.view, locations.get(0)));
+            return;
+        }
+
+        var choices = new JMenu(title);
+        popup.add(choices);
+        var names = locations.stream().map(screen::placeName).collect(toList());
+        var counts = new HashMap<String, Integer>();
+        for (String name : names) {
+            if (name != null) {
+                counts.merge(name, 1, Integer::sum);
+            }
+        }
+        JMenu group = choices;
+        for (int i = 0; i < locations.size(); i++) {
+            if (locations.size() > CLUES_PER_MENU && i % CLUES_PER_MENU == 0) {
+                group = new JMenu(t("rfClueRange", i + 1, min(i + CLUES_PER_MENU, locations.size())));
+                choices.add(group);
+            }
+            var point = locations.get(i);
+            String name = names.get(i);
+            String coordinates = t("rfClueCoordinates", point.getX(), point.getY(), point.getPlane());
+            var entry = plainItem(name == null ? coordinates : counts.get(name) == 1 ? name
+                : name + " (" + coordinates + ")");
+            entry.addActionListener(event -> focusClue(screen.view, point));
+            group.add(entry);
+        }
+    }
+
+    void focusClue(MapView view, WorldPoint point) {
+        if (clueLocations.contains(point)) {
+            view.focus(point);
+        }
     }
 
     /** Max tiles of a walkable area to count as one dungeon to fit the map to. */
@@ -2695,7 +2765,8 @@ public final class RouteFeature implements TourPanel.Actions {
                 to = to >= 0 && worldPoint(to).distanceTo(point) <= 2 ? -1 : to;
                 g.drawImage(icon, left, top, null);
                 clicks.add(new RoundRectangle2D.Double(left, top, w, h, 8, 8), () -> view.focus(point),
-                    mark.getTooltip() != null ? mark.getTooltip() : mark.getName());
+                    mark.getTooltip() != null ? mark.getTooltip() : mark.getName(),
+                    mark instanceof ClueMark ? point : null);
             }
         }
         int at = to;
