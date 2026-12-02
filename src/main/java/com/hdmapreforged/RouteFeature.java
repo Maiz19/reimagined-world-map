@@ -66,6 +66,7 @@ import net.runelite.client.plugins.cluescrolls.clues.ThreeStepCrypticClue;
 import net.runelite.client.ui.*;
 import net.runelite.client.ui.overlay.*;
 import net.runelite.client.ui.overlay.worldmap.*;
+import net.runelite.client.util.AsyncBufferedImage;
 
 /**
  * "Path to here": our own route search; only shows a way, never walks, clicks or sends anything.
@@ -170,6 +171,8 @@ public final class RouteFeature implements TourPanel.Actions {
     volatile List<WorldMapPoint> marks = List.of();
     volatile List<WorldPoint> clueLocations = List.of();
     private volatile Map<WorldPoint, ClueMark> clueMarkCache = Map.of();
+    /** Fallback image watched for loading, on the client thread. */
+    private BufferedImage hotColdImage;
     static final Set<String> CORE_POINTS = Set.of("net.runelite.client.plugins.worldmap.MapPoint",
         "net.runelite.client.plugins.party.PartyWorldMapPoint");
     static final String CLUE_POINT = "net.runelite.client.plugins.cluescrolls.ClueScrollWorldMapPoint";
@@ -179,15 +182,18 @@ public final class RouteFeature implements TourPanel.Actions {
         private static final String TOOLTIP = t("rfClue");
 
         ClueMark(WorldMapPoint point) {
-            super(point.getWorldPoint(), point.getImage());
-            setImagePoint(point.getImagePoint());
+            this(point.getWorldPoint(), point.getImage(), point.getImagePoint());
+        }
+
+        ClueMark(WorldPoint point, BufferedImage image, Point anchor) {
+            super(point, image);
+            setImagePoint(anchor);
             setTooltip(TOOLTIP);
             setSnapToEdge(true);
         }
 
-        boolean matches(WorldMapPoint point) {
-            return getWorldPoint().equals(point.getWorldPoint()) && getImage() == point.getImage()
-                && Objects.equals(getImagePoint(), point.getImagePoint());
+        boolean matches(BufferedImage image, Point anchor) {
+            return getImage() == image && Objects.equals(getImagePoint(), anchor);
         }
     }
 
@@ -572,6 +578,9 @@ public final class RouteFeature implements TourPanel.Actions {
      */
     @Subscribe(priority = -1)
     public void onPluginMessage(PluginMessage message) {
+        if (message == sent) {
+            return;
+        }
         // Read once: a Clear on Swing may come between.
         var over = handedOver;
         if (is(message, "transports") && over != null) {
@@ -580,80 +589,103 @@ public final class RouteFeature implements TourPanel.Actions {
             invokeLater(() -> showSp(false));
             return;
         }
-        boolean path = is(message, "path");
-        List<WorldPoint> targets = path ? SpBridge.targets(message) : List.of();
-        var target = SpBridge.nearest(targets, lastLocation);
-        if (message == sent || (path ? target == null : !is(message, "clear"))) {
+        ForeignPath path = null;
+        if (is(message, "path")) {
+            var targets = SpBridge.targets(message);
+            if (targets.isEmpty()) {
+                return;
+            }
+            path = new ForeignPath(message, List.copyOf(new LinkedHashSet<>(targets)), noWild(message));
+        } else if (!is(message, "clear")) {
             return;
         }
-        var other = shortestPathName();
         boolean externalPlanner = spPlanner();
-        boolean follows = !externalPlanner && config.routeFollowPlugins();
-        var previous = directions;
-        directions = path ? message : null;
-        boolean fresh = path ? previous == null || !targets.equals(SpBridge.targets(previous))
-            || !SpBridge.config(message).equals(SpBridge.config(previous)) : previous != null;
-        int accepted = pluginAsked.get();
-        if (externalPlanner && (path ? fresh && other != null : over != null)) {
-            dismissClueRequest();
-        } else if (follows && fresh && tour == null && (path || fromPlugin)) {
-            // Claim a new external route before its comparison is queued behind an older clue's.
-            accepted = acceptFollowedRoute();
+        boolean companion = externalPlanner ? activeShortestPath() : shortestPathOn();
+        if (observeDirections(path, externalPlanner && companion, over != null)) {
+            invokeLater(this::applyFollowRequest);
         }
-        if (target == null && handedOver != null) {
+        if (path == null && handedOver != null) {
             forgetHandOver();
             invokeLater(() -> showSp(false));
-        } else if (target != null && other != null) {
-            handOver(target, SpBridge.path(null, SpBridge.config(message)), false);
+        } else if (path != null && companion) {
+            handOver(SpBridge.nearest(path.targets, lastLocation), SpBridge.path(null, SpBridge.config(message)), false);
         }
-        if (!follows) {
-            return;
+    }
+
+    @RequiredArgsConstructor
+    private static final class ForeignPath {
+        final PluginMessage message;
+        final List<WorldPoint> targets;
+        final Boolean wilderness;
+
+        boolean sameRoute(ForeignPath other) {
+            return other != null && targets.equals(other.targets) && Objects.equals(wilderness, other.wilderness);
         }
-        var wilderness = path ? noWild(message) : null;
-        int revision = accepted;
-        invokeLater(() -> {
-            if (!spPlanner() && config.routeFollowPlugins()) {
-                follow(targets, wilderness, revision);
+    }
+
+    @RequiredArgsConstructor
+    private static final class FollowRequest {
+        /** Null for a clear. */
+        final ForeignPath path;
+        /** Swing thread. The loader and message handler can both schedule this request. */
+        RouteController startedWith;
+    }
+
+    /** The last observed directions, kept for an explicit replay even while following is disabled. */
+    private volatile ForeignPath directions;
+    private volatile FollowRequest pendingFollow;
+
+    private boolean canFollowDirections() {
+        return !spPlanner() && config.routeFollowPlugins() && tour == null;
+    }
+
+    private synchronized boolean observeDirections(ForeignPath path, boolean activeExternal, boolean hadHandover) {
+        var previous = directions;
+        directions = path;
+        if (spPlanner()) {
+            boolean changed = path == null ? hadHandover : previous == null || !path.targets.equals(previous.targets)
+                || !SpBridge.config(path.message).equals(SpBridge.config(previous.message));
+            if (activeExternal && changed) {
+                dismissClueRequest();
             }
-        });
-    }
-
-    /** Another plugin's last directions (a path message), kept for a change of planner; null after a clear. */
-    volatile PluginMessage directions;
-
-    /**
-     * Swing: our planner plans another plugin's directions; of several targets (a clue's possible spots) to the one
-     * reached soonest, as Shortest Path plans. No targets: their route, if shown, is cleared.
-     */
-    void follow(List<WorldPoint> targets, Boolean wilderness) {
-        follow(targets, wilderness, pluginAsked.get());
-    }
-
-    private void follow(List<WorldPoint> targets, Boolean wilderness, int revision) {
-        if (pluginAsked.get() != revision) {
-            return;
+            return false;
         }
+        var pending = pendingFollow;
+        // The last observed PATH also covers a result claimed on Swing just before it is marked foreign-owned.
+        boolean fresh = path == null ? previous != null || (pending == null ? fromPlugin : pending.path != null)
+            : !path.sameRoute(previous);
+        if (!fresh || !canFollowDirections()) {
+            return false;
+        }
+        if (path != null) {
+            dismissClueRequest();
+        }
+        pendingFollow = new FollowRequest(path);
+        return true;
+    }
+
+    /** Swing: follow the newest command, keeping the intent if the controller is still loading. */
+    void applyFollowRequest() {
+        var request = pendingFollow;
         var c = controller;
-        if (c != null && fromPlugin && c.target() >= 0 && targets.equals(followed)
-            && Objects.equals(wilderness, pluginWilderness)) {
-            // The same directions again (a plugin sends them as it goes): the route stands; asked again they would
-            // count as a new ask, its waits and proof dropped and searched anew.
+        if (request == null || !canFollowDirections()) {
             return;
         }
-        if (tour != null) {
-            // A running custom route goes on; the directions stay kept for after it.
-            followed = List.copyOf(targets);
+        var path = request.path;
+        if (path == null) {
+            if (claimFollowRequest(request, c) && c != null && fromPlugin) {
+                fromPlugin = false;
+                c.clear();
+            }
             return;
         }
-        int asked = revision + 1;
-        if (!pluginAsked.compareAndSet(revision, asked)) {
+        if (c == null || request.startedWith == c) {
             return;
         }
-        followed = List.copyOf(targets);
-        if (c != null && !targets.isEmpty()) {
-            fastest(targets, true, () -> pluginAsked.get() != asked || controller != c, wilderness, best -> {
-                if (tour != null) {
-                    // A custom route started while this was looked for: it goes on.
+        request.startedWith = c;
+        fastest(path.targets, true, false, () -> pendingFollow != request || controller != c, path.wilderness,
+            (best, cancelled) -> {
+                if (!claimFollowRequest(request, c) || cancelled || best == null) {
                     return;
                 }
                 int to = node(best);
@@ -661,14 +693,18 @@ public final class RouteFeature implements TourPanel.Actions {
                 // A new place shows its steps on the open map, as one asked for here does.
                 bringUp = c.target() != to;
                 fromPlugin = true;
-                pluginWilderness = wilderness;
+                pluginWilderness = path.wilderness;
                 routeAvoid.clear();
                 c.setTarget(to);
             });
-        } else if (c != null && fromPlugin) {
-            fromPlugin = false;
-            c.clear();
+    }
+
+    private synchronized boolean claimFollowRequest(FollowRequest request, RouteController c) {
+        if (request != pendingFollow || controller != c || !canFollowDirections()) {
+            return false;
         }
+        pendingFollow = null;
+        return true;
     }
 
     /**
@@ -676,24 +712,35 @@ public final class RouteFeature implements TourPanel.Actions {
      * plugin sends them once, and the change cleared the route of the planner before).
      */
     void followAgain() {
-        var last = directions;
-        List<WorldPoint> targets = last == null ? List.of() : SpBridge.targets(last);
-        if (targets.isEmpty()) {
-            return;
-        }
         if (spPlanner()) {
-            if (shortestPathOn()) {
-                handOver(SpBridge.nearest(targets, lastLocation), SpBridge.again(last), false);
+            var last = directions;
+            if (last != null && activeShortestPath()) {
+                handOver(SpBridge.nearest(last.targets, lastLocation), SpBridge.again(last.message), false);
             }
-        } else if (config.routeFollowPlugins()) {
-            follow(targets, noWild(last));
+        } else {
+            replayFollowRequest();
+            applyFollowRequest();
         }
     }
 
-    /** The places of the plugin's directions followed last. */
-    volatile List<WorldPoint> followed = List.of();
-    /** Which plugin's directions are current; an older look for their fastest target stops. */
-    final AtomicInteger pluginAsked = new AtomicInteger();
+    private synchronized void replayFollowRequest() {
+        var last = directions;
+        var pending = pendingFollow;
+        if (last != null && canFollowDirections() && (pending == null || !last.sameRoute(pending.path))) {
+            dismissClueRequest();
+            pendingFollow = new FollowRequest(last);
+        }
+    }
+
+    private synchronized void resetFollowRequests() {
+        pendingFollow = null;
+        directions = null;
+    }
+
+    private synchronized void cancelFollowRequest() {
+        pendingFollow = null;
+    }
+
     /** The noWild the plugin's directions gave, used while the route is theirs ({@link #fromPlugin}); null none. */
     volatile Boolean pluginWilderness;
 
@@ -1003,6 +1050,7 @@ public final class RouteFeature implements TourPanel.Actions {
             if (before != null && before.target() >= 0) {
                 controller.setTarget(before.target());
             }
+            applyFollowRequest();
         });
     }
 
@@ -1014,6 +1062,7 @@ public final class RouteFeature implements TourPanel.Actions {
         loads.incrementAndGet();
         clueRequest = null;
         eventBus.unregister(this);
+        resetFollowRequests();
         eventBus.unregister(yourHouse);
         eventBus.unregister(fairyRingLog);
         overlays.forEach(overlayManager::remove);
@@ -1108,39 +1157,72 @@ public final class RouteFeature implements TourPanel.Actions {
             }
         }
         clues.remove(null);
+        updateMapMarks(clues, hasLiveLocations, hotCold == null ? null : cluePlugin);
 
-        var raw = new ArrayList<WorldMapPoint>();
-        // The manager has no public getter. Collect references inside removeIf and process them outside its lock.
-        worldMapPoints.removeIf(point -> {
-            raw.add(point);
-            return false;
-        });
-        var previousMarks = clueMarkCache;
-        var found = new ArrayList<WorldMapPoint>(raw.size());
-        for (var point : raw) {
-            if (CLUE_POINT.equals(point.getClass().getName())) {
-                var location = point.getWorldPoint();
-                if (location == null || hasLiveLocations && !clues.contains(location)) {
-                    continue;
-                }
-                if (!hasLiveLocations) {
-                    clues.add(location);
-                }
-                var previous = previousMarks.get(location);
-                found.add(previous != null && previous.matches(point) ? previous : new ClueMark(point));
-            } else if (!CORE_POINTS.contains(point.getClass().getName())) {
-                found.add(point);
-            }
-        }
-        var shownClues = clueLocations;
-        if (clues.size() != shownClues.size() || !clues.containsAll(shownClues)) {
-            clueLocations = List.copyOf(clues);
-        }
         Set<WorldPoint> targets = clues.size() == 1 || master != null ? unmodifiableSet(clues) : Set.of();
         // Opening the same scroll again can recreate its markers. Only changed destinations ask for another path.
         if (!clueStep.targets.equals(targets)) {
             clueStep = targets.isEmpty() ? NO_CLUE
                 : new ClueStep(master == null ? null : master.getText(), targets);
+        }
+        if (config.routeClueSteps() && clueStep != handledClueStep) {
+            invokeLater(this::routeClueStep);
+        }
+    }
+
+    private void updateMapMarks(Set<WorldPoint> clues, boolean hasLiveLocations, ClueScrollPlugin hotColdPlugin) {
+        var raw = new ArrayList<WorldMapPoint>();
+        // The manager has no public getter. Collect references inside removeIf and process them outside its lock.
+        worldMapPoints.removeIf(point -> {
+            if (!CORE_POINTS.contains(point.getClass().getName())) {
+                raw.add(point);
+            }
+            return false;
+        });
+        var hotColdTarget = hotColdPlugin != null && clues.size() == 1 ? clues.iterator().next() : null;
+        boolean hasHotColdMarker = false;
+        var previousMarks = clueMarkCache;
+        var found = new ArrayList<WorldMapPoint>(raw.size());
+        for (var point : raw) {
+            if (!CLUE_POINT.equals(point.getClass().getName())) {
+                found.add(point);
+                continue;
+            }
+            var location = point.getWorldPoint();
+            if (location == null || hasLiveLocations && !clues.contains(location)) {
+                continue;
+            }
+            if (hotColdTarget != null) {
+                if (hasHotColdMarker || point.getImage() == null) {
+                    continue;
+                }
+                hasHotColdMarker = true;
+            }
+            if (!hasLiveLocations) {
+                clues.add(location);
+            }
+            var previous = previousMarks.get(location);
+            found.add(previous != null && previous.matches(point.getImage(), point.getImagePoint())
+                ? previous : new ClueMark(point));
+        }
+        if (hotColdTarget != null && !hasHotColdMarker) {
+            // RuneLite's candidate marker can be off the confirmed dig tile, or left over from an earlier reading.
+            var image = hotColdPlugin.getClueScrollImage();
+            if (image != null) {
+                if (image != hotColdImage) {
+                    hotColdImage = image;
+                    if (image instanceof AsyncBufferedImage) {
+                        ((AsyncBufferedImage) image).onLoaded(this::repaint);
+                    }
+                }
+                var previous = previousMarks.get(hotColdTarget);
+                found.add(previous != null && previous.matches(image, null)
+                    ? previous : new ClueMark(hotColdTarget, image, null));
+            }
+        }
+        var shownClues = clueLocations;
+        if (clues.size() != shownClues.size() || !clues.containsAll(shownClues)) {
+            clueLocations = List.copyOf(clues);
         }
         if (!found.equals(marks)) {
             var cache = new HashMap<WorldPoint, ClueMark>();
@@ -1152,9 +1234,6 @@ public final class RouteFeature implements TourPanel.Actions {
             clueMarkCache = Map.copyOf(cache);
             marks = List.copyOf(found);
             repaint();
-        }
-        if (config.routeClueSteps() && clueStep != handledClueStep) {
-            invokeLater(this::routeClueStep);
         }
     }
 
@@ -1646,6 +1725,7 @@ public final class RouteFeature implements TourPanel.Actions {
             // The game starts the minimap zoom afresh in a new session or world: the saved one goes back on.
             hdMinimap.zoomBack = false;
         } else if (event.getGameState() == GameState.LOGIN_SCREEN) {
+            resetFollowRequests();
             clueLocations = List.of();
             clueMarkCache = Map.of();
             marks = marks.stream().filter(mark -> !(mark instanceof ClueMark)).collect(toUnmodifiableList());
@@ -1689,6 +1769,7 @@ public final class RouteFeature implements TourPanel.Actions {
         }
         if ("routePlanner".equals(key)) {
             clueRequest = null;
+            cancelFollowRequest();
             warnBoth(true);
             // The other planner's route would stay with no way to clear it. Our own hand-over (the first route
             // choosing Shortest Path) is kept.
@@ -1712,7 +1793,11 @@ public final class RouteFeature implements TourPanel.Actions {
             return;
         }
         if ("routeFollowPlugins".equals(key)) {
-            invokeLater(this::followAgain);
+            if (config.routeFollowPlugins()) {
+                invokeLater(this::followAgain);
+            } else {
+                cancelFollowRequest();
+            }
         }
         if (LOOK_KEYS.contains(key)) {
             sentAhead = null;
@@ -2043,10 +2128,6 @@ public final class RouteFeature implements TourPanel.Actions {
     void routeTo(WorldPoint point) {
         supersedeClueRoute();
         stopTour();
-        setRouteTarget(point);
-    }
-
-    void setRouteTarget(WorldPoint point) {
         if (toSp(point)) {
             return;
         }
@@ -2063,15 +2144,10 @@ public final class RouteFeature implements TourPanel.Actions {
         clueRequest = null;
     }
 
-    private synchronized int acceptFollowedRoute() {
-        dismissClueRequest();
-        return pluginAsked.incrementAndGet();
-    }
-
     synchronized void supersedeClueRoute() {
         dismissClueRequest();
         shownClueNode = -1;
-        pluginAsked.incrementAndGet();
+        pendingFollow = null;
     }
 
     boolean isCurrentClueRequest(ClueRequest request) {
@@ -2155,7 +2231,7 @@ public final class RouteFeature implements TourPanel.Actions {
         if (current) {
             rememberClueSelection(request.step, target);
             if (target != null) {
-                pluginAsked.incrementAndGet();
+                pendingFollow = null;
             }
         }
         return current;
@@ -2458,11 +2534,11 @@ public final class RouteFeature implements TourPanel.Actions {
         if (chosen.stops.isEmpty()) {
             return;
         }
-        supersedeClueRoute();
         // A stop right after the same one is skipped.
         Running running = new Running(chosen.withoutRepeats());
         running.avoid = new ArrayList<>(chosen.avoid);
         tour = running;
+        supersedeClueRoute();
         var at = resolve(running.tour.stops, nearFrom(start));
         running.points = at.stream().mapToInt(p -> p == null ? -1 : node(p)).toArray();
         running.legs = new Route[at.size()];
@@ -3150,7 +3226,7 @@ public final class RouteFeature implements TourPanel.Actions {
                 var shape = new RoundRectangle2D.Double(left, top, w, h, 8, 8);
                 String tooltip = mark.getTooltip() != null ? mark.getTooltip() : mark.getName();
                 if (mark instanceof ClueMark) {
-                    clicks.addMarker(shape, () -> focusClue(view, point), tooltip, point,
+                    clicks.addMarker(shape, () -> view.focus(point), tooltip, point,
                         () -> clueLocations.contains(point));
                 } else {
                     clicks.addMarker(shape, () -> view.focus(point), tooltip, null, null);
