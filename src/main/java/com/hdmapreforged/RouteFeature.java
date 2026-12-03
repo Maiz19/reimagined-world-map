@@ -219,7 +219,7 @@ public final class RouteFeature implements TourPanel.Actions {
     }
 
     static final ClueStep NO_CLUE = new ClueStep(null, Set.of());
-    /** Published on the client thread. Selection and application run on Swing. */
+    /** Published on the client thread. Swing selects the destination and the client thread sends external handoffs. */
     volatile ClueStep clueStep = NO_CLUE;
     volatile ClueStep handledClueStep = NO_CLUE;
     volatile ClueRequest clueRequest;
@@ -688,7 +688,7 @@ public final class RouteFeature implements TourPanel.Actions {
             return;
         }
         request.startedWith = c;
-        fastest(path.targets, true, false, permanentAvoidances(),
+        fastest(path.targets, DestinationMode.FASTEST_OR_NEAREST, permanentAvoidances(),
             () -> pendingFollow != request || controller != c, path.wilderness,
             (best, cancelled) -> {
                 if (!claimFollowRequest(request, c) || cancelled || best == null) {
@@ -1009,7 +1009,8 @@ public final class RouteFeature implements TourPanel.Actions {
             // maps show the place, as a click on it in the list does.
             screen.npcs.setFastest(places -> {
                 int asked = fastestAsked.incrementAndGet();
-                fastest(places, !spPlanner(), () -> fastestAsked.get() != asked, null,
+                var mode = spPlanner() ? DestinationMode.NEAREST : DestinationMode.FASTEST_OR_NEAREST;
+                fastest(places, mode, () -> fastestAsked.get() != asked, null,
                     place -> forScreens(each -> each.npcs.lookAtPoint(place)));
             });
             screen.setTours(this);
@@ -2080,14 +2081,17 @@ public final class RouteFeature implements TourPanel.Actions {
     /** Which look for the fastest is current; an older one stops. */
     final AtomicInteger fastestAsked = new AtomicInteger();
 
+    private enum DestinationMode {
+        NEAREST, FASTEST_OR_NEAREST, FASTEST_REACHABLE
+    }
+
     /**
-     * Swing thread: of these places, the one the planner gets to soonest goes to {@code chosen} (on Swing, unless
-     * {@code stale} by then); with {@code plan} false, or when no route can be planned now, the nearest as the crow
-     * flies. {@code wilderness}: as {@link #request}.
+     * Swing thread. Passes the destination to {@code chosen} if the search is still current. The mode determines
+     * when to use proximity. {@code wilderness}: as {@link #request}.
      */
-    void fastest(List<WorldPoint> places, boolean plan, BooleanSupplier stale, Boolean wilderness,
+    private void fastest(List<WorldPoint> places, DestinationMode mode, BooleanSupplier stale, Boolean wilderness,
         Consumer<WorldPoint> chosen) {
-        fastest(places, plan, false, avoided(leftOut()), stale, wilderness, (point, cancelled) -> {
+        fastest(places, mode, avoided(leftOut()), stale, wilderness, (point, cancelled) -> {
             if (point != null && !cancelled && !stale.getAsBoolean()) {
                 chosen.accept(point);
             }
@@ -2102,8 +2106,9 @@ public final class RouteFeature implements TourPanel.Actions {
     private static final DestinationChoice CANCELLED_CHOICE = new DestinationChoice(null);
 
     /** Strict comparisons use the virtual house start and always report completion to their owner. */
-    private void fastest(List<WorldPoint> places, boolean plan, boolean reachableOnly, Set<String> exclusions,
+    private void fastest(List<WorldPoint> places, DestinationMode mode, Set<String> exclusions,
         BooleanSupplier stale, Boolean wilderness, BiConsumer<WorldPoint, Boolean> completed) {
+        boolean reachableOnly = mode == DestinationMode.FASTEST_REACHABLE;
         int from = start;
         var pool = background;
         Pathfinder pathfinder = walker;
@@ -2117,7 +2122,8 @@ public final class RouteFeature implements TourPanel.Actions {
             completed.accept(null, false);
             return;
         }
-        if (from < (reachableOnly ? -1 : 0) || pool == null || pathfinder == null || !plan || nearest.size() == 1) {
+        if (from < (reachableOnly ? -1 : 0) || pool == null || pathfinder == null || mode == DestinationMode.NEAREST
+            || nearest.size() == 1) {
             completed.accept(reachableOnly ? null : nearest.get(0), reachableOnly);
             return;
         }
@@ -2246,8 +2252,8 @@ public final class RouteFeature implements TourPanel.Actions {
         if (step.targets.size() == 1) {
             finishClueSearch(request, step.targets.iterator().next(), false);
         } else {
-            boolean compareRoutes = !request.externalPlanner;
-            fastest(List.copyOf(step.targets), compareRoutes, compareRoutes, permanentAvoidances(),
+            var mode = request.externalPlanner ? DestinationMode.NEAREST : DestinationMode.FASTEST_REACHABLE;
+            fastest(List.copyOf(step.targets), mode, permanentAvoidances(),
                 () -> !isCurrentClueRequest(request), null, (target, cancelled) -> finishClueSearch(request, target, cancelled));
         }
     }
@@ -2363,7 +2369,7 @@ public final class RouteFeature implements TourPanel.Actions {
         routeAvoid.clear();
     }
 
-    void contribute(JPopupMenu popup, WorldPoint point, WorldPoint plannerPoint, BooleanSupplier current) {
+    void contribute(JPopupMenu popup, MapView.MenuTarget target) {
         // Before the entries are made, so they name the planner that will be used.
         choosePlannerOnce();
         var c = controller;
@@ -2371,8 +2377,8 @@ public final class RouteFeature implements TourPanel.Actions {
         boolean theirs = spPlanner();
         item(popup, 0, theirs ? t("rfPathSp") : c == null ? t("rfPathLoading") : "Path to here",
             () -> {
-                if (current.getAsBoolean()) {
-                    routeTo(point, plannerPoint);
+                if (target.isCurrent()) {
+                    routeTo(target.mapPoint, target.externalPoint);
                 }
             }).setEnabled(theirs || c != null);
         int at = 1;
@@ -2382,8 +2388,8 @@ public final class RouteFeature implements TourPanel.Actions {
         popup.insert(new JPopupMenu.Separator(), at);
         popup.addSeparator();
         item(popup, "Add to custom route", () -> {
-            if (current.getAsBoolean()) {
-                addStop(Stop.place(placeName(point), point));
+            if (target.isCurrent()) {
+                addStop(Stop.place(placeName(target.mapPoint), target.mapPoint));
             }
         }).setToolTipText(t("addStopTip", editingName()));
         item(popup, "Custom routes...", () -> forScreens(MapScreen::openTours)).setToolTipText(t("toursTip"));
@@ -3286,10 +3292,11 @@ public final class RouteFeature implements TourPanel.Actions {
                 String tooltip = mark.getTooltip() != null ? mark.getTooltip() : mark.getName();
                 if (mark instanceof ClueMark) {
                     var clue = (ClueMark) mark;
-                    clicks.addMarker(shape, () -> focusClue(view, clue.plannerPoint), tooltip, point, clue.plannerPoint,
+                    var target = new MapView.MenuTarget(point, clue.plannerPoint,
                         () -> clueLocations.contains(clue.plannerPoint));
+                    clicks.addMarker(shape, () -> focusClue(view, clue.plannerPoint), tooltip, target);
                 } else {
-                    clicks.addMarker(shape, () -> view.focus(point), tooltip, null, null, null);
+                    clicks.addMarker(shape, () -> view.focus(point), tooltip, null);
                 }
             }
         }
@@ -3321,7 +3328,7 @@ public final class RouteFeature implements TourPanel.Actions {
         var point = worldPoint(to);
         double r = 13 * DESTINATION_SCALE;
         clicks.addMarker(new RoundRectangle2D.Double(x - r, y - r, 2 * r, 2 * r, 8, 8), () -> view.focus(point),
-            t("rfDestination"), null, null, null);
+            t("rfDestination"), null);
     }
 
     /** Whether a step is named on its tile in the game: not a teleport, which is cast anywhere (said over the head). */

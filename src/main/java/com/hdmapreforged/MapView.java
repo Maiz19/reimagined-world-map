@@ -52,8 +52,7 @@ class MapView extends JComponent {
     interface Clicks {
         void add(RoundRectangle2D shape, Runnable action, String tooltip);
 
-        default void addMarker(RoundRectangle2D shape, Runnable action, String tooltip, WorldPoint contextPoint,
-            WorldPoint plannerPoint, BooleanSupplier current) {
+        default void addMarker(RoundRectangle2D shape, Runnable action, String tooltip, MenuTarget target) {
             add(shape, action, tooltip);
         }
 
@@ -61,7 +60,7 @@ class MapView extends JComponent {
     }
 
     interface MenuContributor {
-        void contribute(JPopupMenu menu, WorldPoint point, WorldPoint plannerPoint, BooleanSupplier current);
+        void contribute(JPopupMenu menu, MenuTarget target);
     }
 
     /** Clickable icons drawn by others (the game's); asked only when none of ours is under the mouse. */
@@ -77,7 +76,24 @@ class MapView extends JComponent {
         }
     }
 
-    static final BooleanSupplier ALWAYS_CURRENT = () -> true;
+    private static final BooleanSupplier ALWAYS_CURRENT = () -> true;
+
+    @RequiredArgsConstructor
+    static final class MenuTarget {
+        /** The map and built-in planner tile, even when the marker is drawn at the edge of the view. */
+        final WorldPoint mapPoint;
+        /** The same destination in the external planner's coordinates. */
+        final WorldPoint externalPoint;
+        final BooleanSupplier stillCurrent;
+
+        MenuTarget(WorldPoint mapPoint) {
+            this(mapPoint, mapPoint, ALWAYS_CURRENT);
+        }
+
+        boolean isCurrent() {
+            return stillCurrent.getAsBoolean();
+        }
+    }
 
     @RequiredArgsConstructor
     static class Control {
@@ -85,14 +101,15 @@ class MapView extends JComponent {
         final Runnable action;
         final String tooltip;
         final boolean marker;
-        /** The actual destination of a marker, even when drawn at the edge of the view. */
-        final WorldPoint contextPoint;
-        /** The coordinates of the same destination in the external planner. */
-        final WorldPoint plannerPoint;
-        final BooleanSupplier current;
+        /** Only markers with a context menu have a target. */
+        final MenuTarget menuTarget;
 
         Control(RoundRectangle2D shape, Runnable action, String tooltip) {
-            this(shape, action, tooltip, false, null, null, ALWAYS_CURRENT);
+            this(shape, action, tooltip, false, null);
+        }
+
+        boolean isCurrent() {
+            return menuTarget == null || menuTarget.isCurrent();
         }
     }
 
@@ -294,7 +311,7 @@ class MapView extends JComponent {
                 pressed = lastDrag = e.getPoint();
                 dragging = false;
                 if (e.isPopupTrigger()) {
-                    showContextMenu(e, null, null, ALWAYS_CURRENT);
+                    showContextMenu(e, null);
                 }
             }
 
@@ -302,11 +319,11 @@ class MapView extends JComponent {
                 if (!e.isPopupTrigger() || !control.marker) {
                     return false;
                 }
-                var target = control.contextPoint == null ? popupMarkerAt(e.getPoint()) : control;
-                if (target == null) {
+                var marker = control.menuTarget == null ? popupMarkerAt(e.getPoint()) : control;
+                if (marker == null) {
                     return false;
                 }
-                showContextMenu(e, target.contextPoint, target.plannerPoint, target.current);
+                showContextMenu(e, marker.menuTarget);
                 return true;
             }
 
@@ -339,13 +356,13 @@ class MapView extends JComponent {
                     pressedControl = null;
                     // Checked against the pressed shape: repaints while the mouse is down make new controls.
                     if (!pressedControlPopup && target.shape.contains(e.getPoint()) && !showControlPopup(e, target)
-                        && e.getButton() == MouseEvent.BUTTON1 && target.current.getAsBoolean()) {
+                        && e.getButton() == MouseEvent.BUTTON1 && target.isCurrent()) {
                         target.action.run();
                     }
                     return;
                 }
                 if (e.isPopupTrigger()) {
-                    showContextMenu(e, null, null, ALWAYS_CURRENT);
+                    showContextMenu(e, null);
                 } else if (e.getButton() == 4) {
                     // The mouse's own back button.
                     goBack();
@@ -1873,10 +1890,8 @@ class MapView extends JComponent {
                 painted.add(new Control(shape, action, tooltip));
             }
 
-            public void addMarker(RoundRectangle2D shape, Runnable action, String tooltip, WorldPoint contextPoint,
-                WorldPoint plannerPoint, BooleanSupplier current) {
-                painted.add(new Control(shape, action, tooltip, true, contextPoint, plannerPoint,
-                    current == null ? ALWAYS_CURRENT : current));
+            public void addMarker(RoundRectangle2D shape, Runnable action, String tooltip, MenuTarget target) {
+                painted.add(new Control(shape, action, tooltip, true, target));
             }
 
             public boolean hovered(RoundRectangle2D shape) {
@@ -1906,7 +1921,7 @@ class MapView extends JComponent {
         Control marker = null;
         // A route arrow can cover the clue's hit area without providing a popup of its own.
         for (var control : controls) {
-            if (control.contextPoint != null && control.shape.contains(point)) {
+            if (control.menuTarget != null && control.shape.contains(point)) {
                 marker = control;
             }
         }
@@ -2234,30 +2249,26 @@ class MapView extends JComponent {
         return null;
     }
 
-    void showContextMenu(MouseEvent e, WorldPoint contextPoint, WorldPoint plannerPoint, BooleanSupplier current) {
+    void showContextMenu(MouseEvent e, MenuTarget markerTarget) {
         var menu = new JPopupMenu();
-        var clicked = contextPoint == null ? iconAt(e.getPoint()) : null;
+        var clicked = markerTarget == null ? iconAt(e.getPoint()) : null;
         if (clicked != null) {
             clueMenu.accept(menu);
             if (menu.getComponentCount() == 0) {
                 select(clicked);
             } else {
-                var details = new JMenuItem("Show details");
-                details.addActionListener(a -> select(clicked));
-                menu.insert(details, 0);
+                SearchResults.item(menu, 0, "Show details", () -> select(clicked));
                 menu.show(this, e.getX(), e.getY());
             }
             return;
         }
         var world = toWorld(e.getPoint());
         menu.add("Center here").addActionListener(a -> {
-            if (current.getAsBoolean()) {
-                if (contextPoint != null) {
-                    focus(contextPoint);
-                } else {
-                    setFollowing(false);
-                    animateTo(world.getX(), world.getY(), targetZoom);
-                }
+            if (markerTarget == null) {
+                setFollowing(false);
+                animateTo(world.getX(), world.getY(), targetZoom);
+            } else if (markerTarget.isCurrent()) {
+                focus(markerTarget.mapPoint);
             }
         });
         if (player != null) {
@@ -2265,16 +2276,15 @@ class MapView extends JComponent {
         }
         clueMenu.accept(menu);
         // A route or stop goes to the game's own spot, which the map may draw elsewhere (Dagannoth Kings' lair).
-        var point = contextPoint != null ? contextPoint
-            : gamePoint(new WorldPoint((int) floor(world.getX()), (int) floor(world.getY()), plane));
+        var target = markerTarget != null ? markerTarget
+            : new MenuTarget(gamePoint(new WorldPoint((int) floor(world.getX()), (int) floor(world.getY()), plane)));
         menu.add(t("mvNearest")).addActionListener(a -> {
-            if (listener != null && current.getAsBoolean()) {
-                listener.nearestRequested(point);
+            if (listener != null && target.isCurrent()) {
+                listener.nearestRequested(target.mapPoint);
             }
         });
-        var routePoint = plannerPoint == null ? point : plannerPoint;
         for (var contributor : menus) {
-            contributor.contribute(menu, point, routePoint, current);
+            contributor.contribute(menu, target);
         }
         menu.show(this, e.getX(), e.getY());
     }
