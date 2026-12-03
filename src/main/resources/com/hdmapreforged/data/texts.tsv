@@ -84,6 +84,9 @@ rfPathLoading	Path to here (loading…)
 rfNoWay	No way found, even with everything.
 rfSailing	Planned for Sailing level %s
 rfClue	Clue step: click to show it
+rfCenterClue	Center on clue scroll
+rfClueRange	Locations %d–%d
+rfClueCoordinates	%d, %d, floor %d
 rfDestination	Destination: click to show it
 mvGround	Back to the ground floor
 mvNoMap	The map could not be loaded
