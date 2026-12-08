@@ -259,11 +259,13 @@ final class Pathfinder {
 
     /** Nearest walkable non-pocket tile round (not on) the spot, else the first walkable one met, else -1. */
     int nearestOpen(int x, int y, int z, int radius, IntPredicate out) {
-        // Beside it with no wall between first (drawers against a house's wall: not from the tile outside).
-        int open = map.nearest(x, y, z, 1, 1, x, y, at -> x(at) != x && !map.straightOpen(x, y, z, x(at) - x, 0)
+        int open = map.nearest(x, y, z, 1, radius, x, y, at -> pocket(at, out), false);
+        // Rather beside it with no wall between (drawers against a house's wall: not from the tile outside), when one
+        // walks from there to the other (not in a shed the map shuts).
+        int beside = map.nearest(x, y, z, 1, 1, x, y, at -> x(at) != x && !map.straightOpen(x, y, z, x(at) - x, 0)
             || y(at) != y && !map.straightOpen(x, y, z, 0, y(at) - y) || pocket(at, out), false);
-        open = open >= 0 ? open : map.nearest(x, y, z, 1, radius, x, y, at -> pocket(at, out), false);
-        return open >= 0 ? open : map.nearest(x, y, z, 1, radius, x, y, null, true);
+        return open < 0 ? map.nearest(x, y, z, 1, radius, x, y, null, true)
+            : beside >= 0 && flood(map, beside, at -> at == open, 500, 4) != -1 ? beside : open;
     }
 
     /** A small shut-in area (behind bank booths) with no passages; ground left by an Agility shortcut is not one. */
