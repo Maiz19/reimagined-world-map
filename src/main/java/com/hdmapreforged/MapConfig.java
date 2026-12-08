@@ -450,5 +450,5 @@ public interface MapConfig extends Config {
     @ConfigItem(keyName = "routeSaveBank", name = "Bank if it saves", position = 16, section = planner,
         description = "Tiles the bank must save")
     default int routeSaveBank() {
-        return 10;
+        return 20;
     }}

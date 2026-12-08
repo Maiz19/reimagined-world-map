@@ -44,8 +44,8 @@ final class Tour {
         }
     }
 
-    /** The fastest order is solved exactly over all of them. */
-    static final int MAX_STOPS = 12, MAX_TOURS = 50, MAX_AVOIDED = 30;
+    /** Up to {@link #EXACT} stops the fastest order is solved exactly, past it by {@link #nearOrder}. */
+    static final int MAX_STOPS = 50, EXACT = 12, MAX_TOURS = 50, MAX_AVOIDED = 30;
     static final String HEADER = "# route";
     static final String LOCKED = "locked";
     /** Between the cells of a shared route's lines, where a tab would be lost in a chat. */
@@ -241,8 +241,8 @@ final class Tour {
         if (n <= 0) {
             return new ArrayList<>();
         }
-        if (n > MAX_STOPS) {
-            throw new IllegalArgumentException("Too many stops: " + n);
+        if (n > EXACT) {
+            return nearOrder(cost, once, locked);
         }
         long unreachable = Long.MAX_VALUE / 4;
         int full = 1 << n;
@@ -311,6 +311,52 @@ final class Tour {
         }
         Collections.reverse(order);
         return order;
+    }
+
+    /**
+     * A good order for more places than the exact way takes, by the rules of {@link #fastestOrder}: from the order
+     * given, two places swapped, a stretch turned around or up to three in a row moved, for as long as one of those
+     * shortens the whole.
+     */
+    static List<Integer> nearOrder(long[][] cost, long[][] once, boolean[] locked) {
+        int n = cost.length - 1;
+        List<Integer> order = IntStream.rangeClosed(1, n).boxed().collect(Collectors.toList());
+        long shortest = length(order, cost, once);
+        for (int at = 0, same = 0; same < 5 * n * n; at++, same++) {
+            int a = at % n, b = at / n % n, kind = at / n / n % 5;
+            var tried = new ArrayList<>(order);
+            if (kind == 0) {
+                Collections.swap(tried, a, b);
+            } else if (kind == 1) {
+                Collections.reverse(tried.subList(Math.min(a, b), Math.max(a, b) + 1));
+            } else if (a + kind <= n + 1) {
+                var part = tried.subList(a, a + kind - 1);
+                var moved = new ArrayList<>(part);
+                part.clear();
+                tried.addAll(Math.min(b, tried.size()), moved);
+            }
+            long whole = IntStream.range(0, n).allMatch(i -> fits(locked, tried.get(i) - 1, i))
+                ? length(tried, cost, once) : shortest;
+            if (whole < shortest) {
+                order = tried;
+                shortest = whole;
+                same = 0;
+            }
+        }
+        return order;
+    }
+
+    /** What an order costs from place 0, the once-only teleport taken on the trip it saves most. */
+    static long length(List<Integer> order, long[][] cost, long[][] once) {
+        long far = Long.MAX_VALUE / 4, total = 0, saved = 0;
+        int at = 0;
+        for (int next : order) {
+            long trip = weight(cost[at][next], far);
+            total += trip;
+            saved = once == null ? 0 : Math.max(saved, trip - weight(once[at][next], far));
+            at = next;
+        }
+        return total - saved;
     }
 
     /** Whether place {@code i + 1} may come {@code at}th (from 0): a locked place only at its own, none at another's. */
