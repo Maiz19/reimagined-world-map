@@ -8,6 +8,8 @@ Click a place and the map plans the way there from where you stand, with the tel
 
 ![A route through your house](images/house.png) ![The route on the ground](images/route.png)
 
+When RuneLite finds a clue location, right-click the map and choose **Center on clue scroll**. Right-click the clue icon for **Path to here**. If you want the map to draw routes as you go, turn on **Automatically route to clue steps** under **Route**.
+
 Search a monster, shop or item to see every place it is found, nearest first, with drops and stock, and go straight there.
 
 ![Searching for black dragons](images/search.png)
