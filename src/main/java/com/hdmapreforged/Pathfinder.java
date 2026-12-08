@@ -230,7 +230,8 @@ final class Pathfinder {
         if (near < 0) {
             near = otherFloor(x, y, z, SNAP_RADIUS, false, out);
         }
-        return near;
+        // Water among rocks, where no boat sails: the open sea beside it.
+        return near >= 0 || z != 0 || sea == null ? near : sea.nearestBlock(x, y, 3 * CELL, 99);
     }
 
     /** {@code open}: the nearest open non-pocket tile, else any walkable one. */
