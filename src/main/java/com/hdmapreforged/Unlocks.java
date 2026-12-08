@@ -18,7 +18,7 @@ import net.runelite.api.*;
 @EqualsAndHashCode(exclude = "usable")
 final class Unlocks {
     /** A varbit condition ("4070=0"), or a varp one with a p ("p4130>11999"). */
-    static final Pattern VAR = Pattern.compile("(p?)(\\d+)([=<>&])(\\d+)");
+    static final Pattern VAR = Pattern.compile("(p?)(\\d+)([=<>&^])(\\d+)");
 
     final Map<String, Integer> levels = new HashMap<>();
     final Map<String, Boolean> quests = new HashMap<>();
@@ -204,22 +204,25 @@ final class Unlocks {
         return RouteSource.unmetLines(this, needs).isEmpty() && vars(needs.varbits, varbits, varps);
     }
 
-    /** Conditions like {@code "4070=0;6069<3;4560&2;p4130>11999"} (a p: a varp). */
+    /**
+     * Conditions like {@code "4070=0;6069<3;4560&2;p4130>11999"} (a p: a varp). {@code "5 of 12^2;p30^9"}: at least 5
+     * of those with a ^ are above their number (the Nightmare Zone's quests).
+     */
     static boolean vars(String column, Map<Integer, Integer> varbits, Map<Integer, Integer> varps) {
         Matcher matcher = VAR.matcher(column);
+        int of = column.indexOf(" of "), some = of < 0 ? 0 : number(column.substring(0, of));
         while (matcher.find()) {
             int id = number(matcher.group(2)), wanted = number(matcher.group(4));
             Integer value = id < 0 ? null : (matcher.group(1).isEmpty() ? varbits : varps).get(id);
-            if (value == null || wanted < 0) {
-                continue;
-            }
             String op = matcher.group(3);
-            boolean ok = op.equals("=") ? value == wanted : op.equals(">") ? value > wanted
-                : op.equals("<") ? value < wanted : (value & wanted) != 0;
-            if (!ok) {
+            boolean ok = value == null || wanted < 0 || (op.equals("=") ? value == wanted : op.equals("<") ? value < wanted
+                : op.equals("&") ? (value & wanted) != 0 : value > wanted);
+            if (op.equals("^")) {
+                some -= ok ? 1 : 0;
+            } else if (!ok) {
                 return false;
             }
         }
-        return true;
+        return some <= 0;
     }
 }

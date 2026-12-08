@@ -1709,7 +1709,8 @@ class MapView extends JComponent {
                 if (level != 1 && level % 5 != 0 && !limit) {
                     continue;
                 }
-                double y = screenY(start + (level - 1) * 8);
+                // Level 1's first tiles are the ditch and two safe ones beyond it: its line where one can be attacked.
+                double y = screenY(start + (level > 1 ? (level - 1) * 8 : start == Tiles.WILD_STARTS[0] ? 5 : 0));
                 if (y < -2 - margin() || y > getHeight() + 2 + margin()) {
                     continue;
                 }
