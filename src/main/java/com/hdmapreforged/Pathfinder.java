@@ -259,9 +259,10 @@ final class Pathfinder {
 
     /** Nearest walkable non-pocket tile round (not on) the spot, else the first walkable one met, else -1. */
     int nearestOpen(int x, int y, int z, int radius, IntPredicate out) {
-        // Not across a wall the spot stands against (drawers by a house's wall: not the tile outside).
-        int open = map.nearest(x, y, z, 1, radius, x, y, at -> x(at) != x && !map.straightOpen(x, y, z, Integer.signum(x(at) - x), 0)
-            || y(at) != y && !map.straightOpen(x, y, z, 0, Integer.signum(y(at) - y)) || pocket(at, out), false);
+        // Beside it with no wall between first (drawers against a house's wall: not from the tile outside).
+        int open = map.nearest(x, y, z, 1, 1, x, y, at -> x(at) != x && !map.straightOpen(x, y, z, x(at) - x, 0)
+            || y(at) != y && !map.straightOpen(x, y, z, 0, y(at) - y) || pocket(at, out), false);
+        open = open >= 0 ? open : map.nearest(x, y, z, 1, radius, x, y, at -> pocket(at, out), false);
         return open >= 0 ? open : map.nearest(x, y, z, 1, radius, x, y, null, true);
     }
 
