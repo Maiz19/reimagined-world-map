@@ -175,12 +175,13 @@ class WorldData {
     }
 
     /**
-     * A map label that names a monster or NPC the search finds ("Abyssal demons", "The Nightmare"): the monster search
-     * shows where they are, so the place search need not list the label as a place too.
+     * A map label that names a monster or NPC the search finds ("Abyssal demons", "Jellies", "The Nightmare"): the monster
+     * search shows where they are, so the place search need not list the label as a place too.
      */
     boolean monsterName(String label) {
         String name = label.trim().toLowerCase(Locale.ROOT);
-        return monsterNames.contains(name) || name.endsWith("s") && monsterNames.contains(name.substring(0, name.length() - 1));
+        return monsterNames.contains(name) || monsterNames.contains(name.replaceAll("s$", ""))
+            || monsterNames.contains(name.replaceAll("ies$", "y")) || monsterNames.contains(name.replaceAll("ves$", "f"));
     }
 
     /** NPC names starting with or containing {@code typed}, starts first. */
