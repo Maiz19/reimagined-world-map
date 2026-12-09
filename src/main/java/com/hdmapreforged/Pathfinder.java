@@ -262,7 +262,7 @@ final class Pathfinder {
         int open = map.nearest(x, y, z, 1, radius, x, y, at -> pocket(at, out), false);
         // Rather beside it with no wall between (drawers against a house's wall: not from the tile outside), or so
         // beside the next tile of it (crates two tiles wide), when one walks from there to the other or to a way on
-        // this floor (a stile), not in a shed the map shuts.
+        // this floor to near by (a stile, not a cave's mouth), not in a shed the map shuts.
         int beside = -1;
         for (int d = -1; d < 4 && beside < 0; d++) {
             int cx = d < 0 ? x : x + DX[d], cy = d < 0 ? y : y + DY[d];
@@ -273,8 +273,11 @@ final class Pathfinder {
         }
         int near = beside;
         return open < 0 ? map.nearest(x, y, z, 1, radius, x, y, null, true)
-            : near >= 0 && flood(map, near, at -> at == open || passagesByOrigin.get(at) != null
-                && z(passages.get(passagesByOrigin.get(at)[0]).to) == z, 500, 4) != -1 ? near : open;
+            : near >= 0 && flood(map, near, at -> {
+                var way = passagesByOrigin.get(at);
+                int to = way == null ? open : passages.get(way[0]).to;
+                return at == open || way != null && z(to) == z && abs(y(to) - y) < 99;
+            }, 500, 4) != -1 ? near : open;
     }
 
     /** A small shut-in area (behind bank booths) with no passages; ground left by an Agility shortcut is not one. */
