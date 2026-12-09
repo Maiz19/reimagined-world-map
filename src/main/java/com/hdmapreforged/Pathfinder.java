@@ -260,12 +260,21 @@ final class Pathfinder {
     /** Nearest walkable non-pocket tile round (not on) the spot, else the first walkable one met, else -1. */
     int nearestOpen(int x, int y, int z, int radius, IntPredicate out) {
         int open = map.nearest(x, y, z, 1, radius, x, y, at -> pocket(at, out), false);
-        // Rather beside it with no wall between (drawers against a house's wall: not from the tile outside), when one
-        // walks from there to the other (not in a shed the map shuts).
-        int beside = map.nearest(x, y, z, 1, 1, x, y, at -> x(at) != x && !map.straightOpen(x, y, z, x(at) - x, 0)
-            || y(at) != y && !map.straightOpen(x, y, z, 0, y(at) - y) || pocket(at, out), false);
+        // Rather beside it with no wall between (drawers against a house's wall: not from the tile outside), or so
+        // beside the next tile of it (crates two tiles wide), when one walks from there to the other or to a way on
+        // this floor (a stile), not in a shed the map shuts.
+        int beside = -1;
+        for (int d = -1; d < 4 && beside < 0; d++) {
+            int cx = d < 0 ? x : x + DX[d], cy = d < 0 ? y : y + DY[d];
+            if (d < 0 || !map.walkable(cx, cy, z) && map.straightOpen(x, y, z, DX[d], DY[d])) {
+                beside = map.nearest(cx, cy, z, 1, 1, cx, cy, at -> x(at) != cx && !map.straightOpen(cx, cy, z, x(at) - cx, 0)
+                    || y(at) != cy && !map.straightOpen(cx, cy, z, 0, y(at) - cy) || pocket(at, out), false);
+            }
+        }
+        int near = beside;
         return open < 0 ? map.nearest(x, y, z, 1, radius, x, y, null, true)
-            : beside >= 0 && flood(map, beside, at -> at == open, 500, 4) != -1 ? beside : open;
+            : near >= 0 && flood(map, near, at -> at == open || passagesByOrigin.get(at) != null
+                && z(passages.get(passagesByOrigin.get(at)[0]).to) == z, 500, 4) != -1 ? near : open;
     }
 
     /** A small shut-in area (behind bank booths) with no passages; ground left by an Agility shortcut is not one. */
