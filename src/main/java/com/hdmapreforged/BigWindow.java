@@ -12,16 +12,16 @@ import java.awt.geom.*;
 import java.util.*;
 import java.util.function.*;
 import javax.swing.*;
-import javax.swing.plaf.*;
 import javax.swing.text.*;
 import lombok.*;
 import net.runelite.api.*;
 
 /**
- * The map over the game view: a window of its own, owned by the client's (RuneLite's own window is never changed).
- * Not drawn in the game because Stretched Mode would blur it. Takes the keyboard only while its search is typed in, or
- * for a click from another program, which it hands on to the game; never moves or resizes the client window. Swing
- * thread only.
+ * The map over the game view: a panel in the client window's layered pane, above the game's canvas (Swing cuts the
+ * canvas out under it). Inside RuneLite's own window, not a window of its own, so a capture or screen share of the
+ * client window shows it. Not drawn in the game because Stretched Mode would blur it. Takes the keyboard only while its
+ * search is typed in, and hands it back to the game after a click on the map; never moves or resizes the client
+ * window. Swing thread only.
  */
 class BigWindow {
     static final Color GRIP_DOTS = new Color(255, 255, 255, 90);
@@ -29,6 +29,8 @@ class BigWindow {
     /** Thicker than the sides: easy to take hold of. */
     static final int BOTTOM = 12, MIN_WIDTH = 320, MIN_HEIGHT = 240;
     static final Color FRAME = new Color(30, 32, 37);
+    /** Above the client's own content, below its popups and drags. */
+    static final Integer LAYER = JLayeredPane.MODAL_LAYER;
     /** By the edges a point is on (see edgesAt). */
     static final int[] CURSORS = {DEFAULT_CURSOR, W_RESIZE_CURSOR, E_RESIZE_CURSOR,
         DEFAULT_CURSOR, N_RESIZE_CURSOR, NW_RESIZE_CURSOR, NE_RESIZE_CURSOR,
@@ -38,14 +40,13 @@ class BigWindow {
     final MapScreen screen;
     final Consumer<String> saveBounds;
     final Predicate<KeyEvent> isMapKey;
-    JWindow window;
+    /** The map and its frame, in the client window's layered pane while open. */
+    JPanel host;
     Canvas watchedCanvas;
     Window watchedFrame;
     /** Fractions of the game view, or null for the default. */
     Rectangle2D relative;
     boolean maximised;
-    /** Focusable while another program is active: the next click decides where the keys go (see FirstClick). */
-    boolean fromOutside;
     final ComponentListener follower = new ComponentAdapter() {
         public void componentMoved(ComponentEvent e) {
             // Closed, it is placed when it opens (see open).
@@ -62,16 +63,6 @@ class BigWindow {
 
         public void componentHidden(ComponentEvent e) {
             close();
-        }
-    };
-    /** The client window going active or not: see followGame. */
-    final WindowAdapter gameFocus = new WindowAdapter() {
-        public void windowActivated(WindowEvent e) {
-            invokeLater(BigWindow.this::followGame);
-        }
-
-        public void windowDeactivated(WindowEvent e) {
-            invokeLater(BigWindow.this::followGame);
         }
     };
 
@@ -91,13 +82,22 @@ class BigWindow {
     }
 
     boolean isOpen() {
-        return window != null && window.isVisible();
+        return host != null && host.isVisible() && host.getParent() != null;
     }
 
+    /** To {@code screenBounds}, given on screen, in the layered pane's own coordinates. */
     void setHostBounds(Rectangle screenBounds) {
-        if (!window.getBounds().equals(screenBounds)) {
-            window.setBounds(screenBounds);
-            window.validate();
+        var parent = host.getParent();
+        if (parent == null || !parent.isShowing()) {
+            return;
+        }
+        var at = screenBounds.getLocation();
+        convertPointFromScreen(at, parent);
+        var bounds = new Rectangle(at, screenBounds.getSize());
+        if (!host.getBounds().equals(bounds)) {
+            host.setBounds(bounds);
+            host.revalidate();
+            host.repaint();
         }
     }
 
@@ -119,39 +119,44 @@ class BigWindow {
 
     void open() {
         var canvas = client.getCanvas();
-        if (canvas == null || !canvas.isShowing()) {
+        var root = canvas == null ? null : getRootPane(canvas);
+        if (canvas == null || !canvas.isShowing() || root == null) {
             return;
         }
-        if (window == null) {
-            window = new JWindow(getWindowAncestor(canvas));
-            // A utility window: left out of the taskbar and alt-tab, raised and lowered with the game.
-            window.setType(Window.Type.UTILITY);
-            // Some window managers still focus it on click; then Escape and the map key must work here too.
-            window.setAutoRequestFocus(false);
-            // Never focusable, so the desktop (KWin) keeps the game active; only while typing (see typable).
-            window.setFocusableWindowState(false);
-            window.addWindowFocusListener(new WindowAdapter() {
-                public void windowLostFocus(WindowEvent e) {
-                    e.getWindow().setFocusableWindowState(false);
-                }
-            });
-            window.setContentPane(new JLayer<>(frame(), new FirstClick()));
+        if (host == null) {
+            host = frame();
+            host.setVisible(false);
+        }
+        var layers = root.getLayeredPane();
+        if (host.getParent() != layers) {
+            // A new client window (or the first open): the map moves into it.
+            var old = host.getParent();
+            if (old != null) {
+                old.remove(host);
+                old.repaint();
+            }
+            host.setVisible(false);
+            layers.add(host, LAYER);
         }
         watch(canvas);
+        boolean opening = !host.isVisible();
+        if (opening) {
+            host.setVisible(true);
+        }
         place();
-        if (!window.isVisible()) {
-            window.setVisible(true);
-            // Some window managers place a new window themselves.
-            invokeLater(this::place);
+        if (opening) {
             screen.opened();
         }
     }
 
     void close() {
-        if (window != null && window.isVisible()) {
-            // No longer focusable, a focused window hands the keyboard back to the game's (setFocusableWindowState).
-            window.setFocusableWindowState(false);
-            window.setVisible(false);
+        if (isOpen()) {
+            boolean hadKeys = hasKeys();
+            host.setVisible(false);
+            var canvas = watchedCanvas;
+            if (hadKeys && canvas != null && canvas.isShowing()) {
+                canvas.requestFocusInWindow();
+            }
         }
     }
 
@@ -179,7 +184,7 @@ class BigWindow {
         return false;
     }
 
-    /** In a window kept unfocusable (see open), a click in {@code field} lets the window take the keyboard to type. */
+    /** In a window kept unfocusable, a click in {@code field} lets the window take the keyboard to type. */
     static void typable(JTextComponent field) {
         field.addMouseListener(new MouseAdapter() {
             public void mousePressed(MouseEvent e) {
@@ -192,44 +197,17 @@ class BigWindow {
         });
     }
 
-    /**
-     * While the game is not active (another program is), the map is focusable, so a click on it makes this program
-     * active again; giveKeysBack then hands the keyboard to the game.
-     */
-    void followGame() {
-        var frame = watchedFrame;
-        if (window != null && frame != null && !window.isFocused()) {
-            fromOutside = !frame.isActive();
-            window.setFocusableWindowState(fromOutside);
-        }
-    }
-
-    /**
-     * The first click from another program, on a card's button, a panel or the frame as on the map: the keys go back
-     * to the game, or the window's first field would keep them; on a text field they stay, to type.
-     */
-    class FirstClick extends LayerUI<JComponent> {
-        public void installUI(JComponent c) {
-            super.installUI(c);
-            ((JLayer<?>) c).setLayerEventMask(AWTEvent.MOUSE_EVENT_MASK);
-        }
-
-        protected void processMouseEvent(MouseEvent e, JLayer<? extends JComponent> layer) {
-            if (e.getID() == MouseEvent.MOUSE_RELEASED && fromOutside) {
-                fromOutside = false;
-                if (!(e.getComponent() instanceof JTextComponent)) {
-                    invokeLater(BigWindow.this::giveKeysBack);
-                }
-            }
-        }
+    /** One of the map's parts has the keyboard. */
+    boolean hasKeys() {
+        var owner = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
+        return host != null && owner != null && isDescendingFrom(owner, host);
     }
 
     /** After a click on the map itself, the keyboard goes back to the game. */
     void giveKeysBack() {
         var canvas = watchedCanvas;
-        // Open, and its window has the keyboard (its owner's last focused part gets it: setFocusableWindowState).
-        if (isOpen() && window.isFocused() && !menuOpen() && canvas != null && canvas.isShowing()) {
-            window.setFocusableWindowState(false);
+        if (isOpen() && hasKeys() && !menuOpen() && canvas != null && canvas.isShowing()) {
+            canvas.requestFocusInWindow();
         }
     }
 
@@ -257,7 +235,7 @@ class BigWindow {
 
     void place() {
         var canvas = watchedCanvas;
-        if (window == null || canvas == null) {
+        if (host == null || canvas == null) {
             return;
         }
         if (!canvas.isShowing()) {
@@ -351,7 +329,6 @@ class BigWindow {
         watchedFrame = getWindowAncestor(canvas);
         if (watchedFrame != null) {
             watchedFrame.addComponentListener(follower);
-            watchedFrame.addWindowListener(gameFocus);
         }
     }
 
@@ -361,7 +338,6 @@ class BigWindow {
         }
         if (watchedFrame != null) {
             watchedFrame.removeComponentListener(follower);
-            watchedFrame.removeWindowListener(gameFocus);
         }
         watchedCanvas = null;
         watchedFrame = null;
@@ -370,9 +346,13 @@ class BigWindow {
     void dispose() {
         close();
         unwatch();
-        if (window != null) {
-            window.dispose();
-            window = null;
+        if (host != null) {
+            var parent = host.getParent();
+            if (parent != null) {
+                parent.remove(host);
+                parent.repaint();
+            }
+            host = null;
         }
     }
 
@@ -383,7 +363,7 @@ class BigWindow {
 
         void grab(MouseEvent e) {
             grab = e.getLocationOnScreen();
-            start = window.getBounds();
+            start = onScreen(host);
         }
 
         public void mouseReleased(MouseEvent e) {
