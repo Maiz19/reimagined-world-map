@@ -29,11 +29,11 @@ final class HouseSettings {
     static Set<String> features(String box, Set<String> mounted, int garden, boolean obelisk, String portals,
         String nexus) {
         var features = new LinkedHashSet<String>();
-        String tier = box == null ? "none" : box.toLowerCase(Locale.ROOT);
+        var tier = box == null ? "none" : box.toLowerCase(Locale.ROOT);
         if (!tier.equals("none") && Set.of(BOXES).contains(tier)) {
             features.add("box:" + tier);
         }
-        for (String amulet : MOUNTED) {
+        for (var amulet : MOUNTED) {
             if (mounted != null && mounted.contains(amulet)) {
                 features.add(amulet);
             }
@@ -55,7 +55,7 @@ final class HouseSettings {
     }
 
     static void add(Set<String> features, String prefix, String places) {
-        for (String place : places == null ? new String[0] : places.split("[,;\\n]")) {
+        for (var place : places == null ? new String[0] : places.split("[,;\\n]")) {
             if (!place.trim().isEmpty()) {
                 features.add(prefix + place.trim());
             }

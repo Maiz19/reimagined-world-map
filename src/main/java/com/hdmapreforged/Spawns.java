@@ -39,7 +39,7 @@ class Spawns {
         }
 
         Group copy(String place, String text) {
-            Group group = new Group(name, place, points, category, text, color);
+            var group = new Group(name, place, points, category, text, color);
             group.poi = poi;
             group.seen = seen;
             group.entrance = entrance;

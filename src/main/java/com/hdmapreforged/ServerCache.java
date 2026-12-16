@@ -27,7 +27,7 @@ class ServerCache {
     /** Each kind's version in use, whose folder alone is kept. */
     final Map<String, String> inUse = new ConcurrentHashMap<>();
     /** Files (kind/version/name) whose kept copy is passed over until the server sends its own. */
-    final Set<String> stale = ConcurrentHashMap.newKeySet();
+    final Set<String> stale = ConcurrentHashMap.newKeySet(), forgotten = ConcurrentHashMap.newKeySet();
 
     /**
      * A file's bytes: from disk when seen before, else from {@code fetch}, which asks the server and hands the bytes
@@ -39,7 +39,7 @@ class ServerCache {
         if (file == null) {
             fetch.accept(done);
         } else if (!TileCache.execute(io, () -> {
-            String key = kind + "/" + version + "/" + name;
+            var key = kind + "/" + version + "/" + name;
             var kept = stale.contains(key) ? null : read(file);
             if (kept != null) {
                 done.accept(kept);
@@ -47,12 +47,12 @@ class ServerCache {
             }
             fetch.accept(bytes -> {
                 if (bytes != null) {
-                    // Passed over until the server's copy comes, so a version is never half old copies, half new.
                     stale.remove(key);
+                    forgotten.remove(key);
                     TileCache.execute(io, () -> {
                         keep(file, bytes);
                         // Found unusable meanwhile ({@link #forget}): its delete may have run before this write ended.
-                        if (stale.contains(key)) {
+                        if (forgotten.contains(key)) {
                             TileCache.delete(file);
                         }
                     });
@@ -72,7 +72,9 @@ class ServerCache {
     void forget(String kind, String version, String name) {
         var file = file(kind, version, name);
         if (file != null) {
-            stale.add(kind + "/" + version + "/" + name);
+            String key = kind + "/" + version + "/" + name;
+            stale.add(key);
+            forgotten.add(key);
             TileCache.execute(io, () -> TileCache.delete(file));
         }
     }

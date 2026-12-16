@@ -27,7 +27,7 @@ class InfoCard extends Fitted {
     Poi poi;
     WorldPoint nearestTo;
     List<Poi> nearest = new ArrayList<>();
-    int textWidth = 160;
+    int textWidth = MapScreen.FLOATING_TEXT;
     IntFunction<JComponent> route;
     /** The route's steps take milliseconds to build: while the card is hidden they wait, built once it shows. */
     boolean routeStale;
@@ -36,7 +36,7 @@ class InfoCard extends Fitted {
 
     InfoCard(MapView map, Supplier<WorldData> world, ItemNames itemNames, MapConfig config) {
         // As JPanel(); a page down keeps 16 pixels of the page before.
-        super(new FlowLayout(), 16);
+        super(null, 16);
         this.map = map;
         this.world = world;
         this.itemNames = itemNames;
@@ -51,12 +51,6 @@ class InfoCard extends Fitted {
                 refill(route);
             }
         });
-        refresh();
-    }
-
-    void setTextWidth(int width) {
-        textWidth = width;
-        refresh();
     }
 
     List<ItemSources.Ware> wares;
@@ -66,26 +60,16 @@ class InfoCard extends Fitted {
     Consumer<String> itemSearch;
     @Setter
     NpcImages npcPictures = new NpcImages((id, done) -> done.accept(null));
-
+    @Setter
     Consumer<Tour.Stop> stopAdder;
-
-    void setStopAdder(Consumer<Tour.Stop> stopAdder) {
-        this.stopAdder = stopAdder;
-        refresh();
-    }
-
+    @Setter
     Consumer<WorldPoint> router;
-
-    void setRouter(Consumer<WorldPoint> router) {
-        this.router = router;
-        refresh();
-    }
 
     void show(Poi poi) {
         this.poi = poi;
         nearestTo = null;
         shop = poi != null && poi.type == PoiType.SHOP ? world.get().shop(poi.location) : null;
-        wares = shop == null ? null : world.get().wares(poi.location);
+        wares = shop == null ? null : shop.wares;
         if (poi != null) {
             var ids = new ArrayList<Integer>();
             poi.members().forEach(member -> ids.addAll(Requirements.itemIds(member.needs.items)));
@@ -147,10 +131,14 @@ class InfoCard extends Fitted {
             return false;
         }
         fill(section);
+        done();
+        return true;
+    }
+
+    void done() {
         revalidate();
         repaint();
         onRebuilt.run();
-        return true;
     }
 
     void showNearest(WorldPoint point, List<Poi> found) {
@@ -173,7 +161,7 @@ class InfoCard extends Fitted {
             // Until then only the name, so the old selection's buttons cannot be used.
             removeAll();
             if (poi != null) {
-                JLabel title = bold(plain(poi.name));
+                var title = bold(plain(poi.name));
                 title.setForeground(Color.WHITE);
                 title.setAlignmentX(Component.LEFT_ALIGNMENT);
                 add(title);
@@ -209,9 +197,7 @@ class InfoCard extends Fitted {
         } else if (poi != null) {
             buildDetails();
         }
-        revalidate();
-        repaint();
-        onRebuilt.run();
+        done();
     }
 
     void buildNearest() {
@@ -228,11 +214,11 @@ class InfoCard extends Fitted {
     }
 
     void buildDetails() {
-        JLabel title = text(poi.name, Color.WHITE, true);
+        var title = text(poi.name, Color.WHITE, true);
         title.setIcon(new ImageIcon(map.image(poi, 16)));
         title.setIconTextGap(6);
         add(title);
-        String where = poi.type.displayName + (poi.map != null ? " · " + poi.map.name : "")
+        var where = poi.type.displayName + (poi.map != null ? " · " + poi.map.name : "")
             + (poi.location.getPlane() > 0 ? " · floor " + poi.location.getPlane() : "");
         var dot = poi.type == QUEST_START && map.unlocks != null ? map.unlocks.questColor(poi.name) : null;
         where += dot == null ? "" : dot == Color.GREEN ? " · Finished" : dot == Color.YELLOW ? " · Started" : " · Not started";
@@ -293,8 +279,8 @@ class InfoCard extends Fitted {
         own.forEach(line -> ownLines.add(line.text));
         if (!links.isEmpty()) {
             heading(poi.type.isRandomDestination() ? t("icSends", links.size())
-                : PoiType.NETWORKS.contains(poi.type) ? t("icTravel", links.size()) : "Leads to");
-            String type = poi.type.displayName.toLowerCase(Locale.ROOT);
+                : NETWORKS.contains(poi.type) ? t("icTravel", links.size()) : "Leads to");
+            var type = poi.type.displayName.toLowerCase(Locale.ROOT);
             // A box as the Icons panel's, in the card's smaller grey text.
             var lines = IconPanel.check("Show lines on the map", t("icLines", type, type), map.linesShown(poi.type),
                 on -> map.setLinesShown(target.type, on));
@@ -307,7 +293,7 @@ class InfoCard extends Fitted {
                 if (!usable && config.onlyUsable()) {
                     continue;
                 }
-                String label = link.label + (link.map != null && link.map != poi.map && !link.label.contains(link.map.name)
+                var label = link.label + (link.map != null && link.map != poi.map && !link.label.contains(link.map.name)
                     ? "  (" + link.map.name + ")" : "");
                 JLabel entry = link((usable ? "" : "✗ ") + label, () -> goTo(link));
                 if (!usable) {
@@ -323,7 +309,7 @@ class InfoCard extends Fitted {
 
         var group = groupOf(poi);
         if (!group.isEmpty()) {
-            String kind = poi.group.toLowerCase(Locale.ROOT).endsWith("teleports") ? poi.group : poi.group + " teleports";
+            var kind = poi.group.toLowerCase(Locale.ROOT).endsWith("teleports") ? poi.group : poi.group + " teleports";
             heading(t("icOther", kind, group.size()));
             for (int i = 0; i < group.size() && i < MAX_LINKS; i++) {
                 var other = group.get(i);
@@ -350,7 +336,7 @@ class InfoCard extends Fitted {
             return;
         }
         if (shop != null && shop.npc >= 0) {
-            JLabel keeper = pictureIcon(NpcImages.LARGE);
+            var keeper = pictureIcon(NpcImages.LARGE);
             npcPictures.show(shop.npc, keeper);
             add(pictureRow(keeper, grey(shop.name)));
         }
@@ -363,15 +349,15 @@ class InfoCard extends Fitted {
         var sorted = new ArrayList<>(wares);
         sorted.sort(ItemSources.wareOrder(wareSort, itemNames::price));
         for (var ware : sorted) {
-            JLabel icon = pictureIcon(PICTURE);
+            var icon = pictureIcon(PICTURE);
             itemNames.picture(ware.itemId, icon);
             // The name, like a drop's in the search panel, looks the item up in the plugin: where else it comes from.
             Runnable wiki = () -> LinkBrowser.browse(Wiki.pageUrl(ware.item));
             Runnable open = itemSearch != null ? () -> itemSearch.accept(ware.item) : wiki;
-            String onWiki = t("icWiki", ware.item);
+            var onWiki = t("icWiki", ware.item);
             JComponent name = tip(bold(link(ware.item, open)), itemSearch != null ? t("icElse", ware.item) : onWiki);
             int price = itemNames.price(ware.itemId);
-            JPanel line = panel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+            var line = panel(new FlowLayout(FlowLayout.LEFT, 0, 0));
             line.add(tip(grey(dotted(ItemSources.stockText(ware.stock), price >= 0 ? "GE " + gp(price) : null) + " · "),
                 t("t15")));
             line.add(tip(link("Wiki", wiki), onWiki));
@@ -387,8 +373,8 @@ class InfoCard extends Fitted {
         var unlocks = map.unlocks();
         for (var line : lines) {
             Boolean met = unlocks == null ? null : unlocks.met(line);
-            String mark = met == null ? "• " : met ? "✓ " : "✗ ";
-            Color color = met == null ? Color.WHITE : met ? MET : MISSING;
+            var mark = met == null ? "• " : met ? "✓ " : "✗ ";
+            var color = met == null ? Color.WHITE : met ? MET : MISSING;
             add(text(indent + mark + line.text, color, false));
         }
     }
@@ -409,7 +395,7 @@ class InfoCard extends Fitted {
 
     String shortName(Poi poi) {
         var member = poi.memberOf(this.poi.group);
-        String name = member != null ? member.name : poi.name;
+        var name = member != null ? member.name : poi.name;
         int colon = name.indexOf(':');
         return colon > 0 ? name.substring(colon + 1).trim() : name;
     }
@@ -434,8 +420,7 @@ class InfoCard extends Fitted {
 
     /** Names as they are (places, party members): a leading {@code <html>} must not render as HTML (remote images). */
     static JLabel plain(String text) {
-        JLabel label = new JLabel();
-        label.putClientProperty("html.disable", Boolean.TRUE);
+        var label = noHtml(new JLabel());
         label.setText(text);
         return label;
     }

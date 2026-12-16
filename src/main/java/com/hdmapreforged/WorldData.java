@@ -1,6 +1,5 @@
 package com.hdmapreforged;
 
-import static java.util.Collections.*;
 import static com.hdmapreforged.ItemSources.*;
 import static java.util.stream.Collectors.*;
 import com.google.gson.*;
@@ -19,8 +18,8 @@ class WorldData {
     static final String FILE = "search3";
     /** Of search3.json: a file in another format (an older or newer map server) is not read. */
     static final int FORMAT = 3;
-    static final WorldData NONE = new WorldData(emptyMap(), emptyMap(), emptyList(),
-        new String[0], new String[0], null, emptyMap());
+    static final WorldData NONE = new WorldData(Map.of(), Map.of(), List.of(),
+        new String[0], new String[0], null, Map.of());
     /** A shop is where the server puts it: a shop icon or a card this near is that shop. */
     static final int SHOP_RADIUS = 12;
     /** A shop that never runs out. */
@@ -76,7 +75,7 @@ class WorldData {
     /** Which map draws a place where maps overlap, by map id; null for none. */
     final Map<WorldPoint, Integer> maps;
     BaseMaps drawnFor;
-    Map<WorldPoint, BaseMap> drawn = emptyMap();
+    Map<WorldPoint, BaseMap> drawn = Map.of();
 
     WorldData(Map<String, Spawns> npcs, Map<String, ItemSources> items, List<Shop> shops, String[] npcNames,
         String[] itemNames, String mapVersion, Map<WorldPoint, Integer> maps) {
@@ -99,7 +98,7 @@ class WorldData {
             var read = gson.newBuilder().registerTypeAdapter(WorldPoint.class, POINT).create().fromJson(MapServer.text(file), Read.class);
             return read.format != FORMAT ? null : new WorldData(read.npcs.stream().collect(toMap(n -> key(n.page), n -> n,
                 (a, b) -> b)), read.items.stream().collect(toMap(i -> key(i.page), i -> i, (a, b) -> b)),
-                unmodifiableList(read.shops), read.npcNames, read.itemNames, read.map, read.maps == null ? emptyMap() : read.maps);
+                List.copyOf(read.shops), read.npcNames, read.itemNames, read.map, read.maps == null ? Map.of() : read.maps);
         } catch (RuntimeException | StackOverflowError e) {
             return null;
         }
@@ -139,10 +138,12 @@ class WorldData {
     /** The shop near {@code at}; null when none is known there. */
     Shop shop(WorldPoint at) {
         Shop best = null;
-        for (Shop shop : shops) {
-            if (shop.point.distanceTo(at) <= SHOP_RADIUS
-                && (best == null || shop.point.distanceTo(at) < best.point.distanceTo(at))) {
+        int bestDist = SHOP_RADIUS + 1;
+        for (var shop : shops) {
+            int d = shop.point.distanceTo(at);
+            if (d < bestDist) {
                 best = shop;
+                bestDist = d;
             }
         }
         return best;
@@ -150,7 +151,7 @@ class WorldData {
 
     /** What the shop near {@code at} sells, with how many it keeps; null when no shop is known there. */
     List<Ware> wares(WorldPoint at) {
-        Shop shop = shop(at);
+        var shop = shop(at);
         return shop == null ? null : shop.wares;
     }
 
@@ -179,7 +180,7 @@ class WorldData {
      * search shows where they are, so the place search need not list the label as a place too.
      */
     boolean monsterName(String label) {
-        String name = label.trim().toLowerCase(Locale.ROOT);
+        var name = label.trim().toLowerCase(Locale.ROOT);
         return monsterNames.contains(name) || monsterNames.contains(name.replaceAll("s$", ""))
             || monsterNames.contains(name.replaceAll("ies$", "y")) || monsterNames.contains(name.replaceAll("ves$", "f"));
     }
@@ -201,7 +202,7 @@ class WorldData {
 
     /** Of {@link #choices}, those starting with {@code typed}, then those holding it: one pass, nothing sorted. */
     static List<String> suggestions(String[][] choices, String typed, int limit) {
-        String t = typed.trim().toLowerCase(Locale.ROOT);
+        var t = typed.trim().toLowerCase(Locale.ROOT);
         var starts = new ArrayList<String>();
         var holds = new ArrayList<String>();
         for (int i = 0; i < choices[0].length && starts.size() < limit; i++) {

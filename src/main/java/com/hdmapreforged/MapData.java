@@ -82,7 +82,7 @@ class MapData {
     static Place nearest(Collection<Place> places, WorldPoint point, String kind, int radius, int floorCost) {
         Place best = null;
         long bestDistance = radius + 1L;
-        for (Place place : places) {
+        for (var place : places) {
             int floor = place.point.getPlane() == point.getPlane() ? 0 : floorCost;
             int d = place.point.distanceTo2D(point) + floor;
             // The kind last: comparing words is slower, and only needed for a nearer place.
@@ -116,23 +116,16 @@ class MapData {
      * lists ran about twice as slow (the JIT no longer inlines the iteration).
      */
     static String settlement(List<Place> places, WorldPoint at) {
-        var named = named(places, at);
-        return named == null ? null : named.name;
-    }
-
-    /** The label {@link #settlement} names a place by, or null (no town within reach, no label near). */
-    static Place named(List<Place> places, WorldPoint at) {
         Place town = null, best = null, own = null;
         int townDistance = TOWN_RADIUS + 1, ownDistance = OWN_GUILD + 1;
         double bestScore = TOWN_RADIUS / 2.0 + 1;
-        for (Place place : places) {
+        for (var place : places) {
             int d = place.point.distanceTo2D(at);
             boolean isTown = "settlement".equals(place.kind);
             if (isTown && d < townDistance) {
                 town = place;
                 townDistance = d;
             }
-            // A town's part (a one-word label near a town's) is no landmark.
             if (!isTown && (!"place".equals(place.kind) || d > LANDMARK_RADIUS || place.name.indexOf(' ') < 0
                 && nearest(places, place.point, "settlement", DISTRICT, 0) != null)) {
                 continue;
@@ -147,10 +140,9 @@ class MapData {
                 bestScore = score;
             }
         }
-        if (townDistance <= IN_TOWN) {
-            return townDistance > TOWN_EDGE && own != null ? own : town;
-        }
-        return best != null ? best : nearest(places, at, null, NEAR_LABEL, 4);
+        var found = townDistance <= IN_TOWN ? (townDistance > TOWN_EDGE && own != null ? own : town)
+            : best != null ? best : nearest(places, at, null, NEAR_LABEL, 4);
+        return found == null ? null : found.name;
     }
 
     /**

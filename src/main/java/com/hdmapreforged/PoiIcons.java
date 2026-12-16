@@ -47,7 +47,7 @@ class PoiIcons {
         double drawnSize = quarter / 4.0;
         // Room around the badge for the emphasis ring.
         double extent = drawnSize + (ceil(drawnSize * 0.35) + 2) * 2;
-        BufferedImage cached = SPRITES.get(key);
+        var cached = SPRITES.get(key);
         if (cached == null) {
             // At most 4000 sprites and 4 million pixels.
             if (SPRITES.size() > 4000 || SPRITE_PIXELS.get() > 4_000_000) {
@@ -69,9 +69,9 @@ class PoiIcons {
     static final Map<Integer, BufferedImage> PICTURES = new ConcurrentHashMap<>();
     static final BufferedImage NONE = new BufferedImage(1, 1, TYPE_INT_ARGB);
     /** Asks the game for a picture (an item's, or a sprite's as ~id), calling back with it on any thread. */
-    static BiConsumer<Integer, Consumer<BufferedImage>> load = (id, done) -> { };
+    static volatile BiConsumer<Integer, Consumer<BufferedImage>> load = (id, done) -> { };
     /** Each picture had, so the maps are drawn again. */
-    static Runnable loaded = () -> { };
+    static volatile Runnable loaded = () -> { };
 
     /** Null while not had (asked for once): our own pixel art of it from {@code pictures/} if we have one, else the game's. */
     static BufferedImage picture(int id) {
@@ -79,7 +79,7 @@ class PoiIcons {
             return null;
         }
         if (PICTURES.putIfAbsent(id, NONE) == null) {
-            String own = "pictures/" + id + ".png";
+            var own = "pictures/" + id + ".png";
             try (var in = PoiIcons.class.getResourceAsStream(own)) {
                 if (in != null) {
                     PICTURES.put(id, ImageUtil.loadImageResource(PoiIcons.class, own));
@@ -183,7 +183,7 @@ class PoiIcons {
 
     /** A picture of {@code width} by {@code height} units, {@code device} pixels a unit (rounded up), drawn antialiased. */
     static BufferedImage sprite(double width, double height, double device, Consumer<Graphics2D> draw) {
-        BufferedImage sprite = new BufferedImage((int) ceil(width * device), (int) ceil(height * device), TYPE_INT_ARGB);
+        var sprite = new BufferedImage((int) ceil(width * device), (int) ceil(height * device), TYPE_INT_ARGB);
         var sg = sprite.createGraphics();
         sg.setRenderingHint(KEY_ANTIALIASING, VALUE_ANTIALIAS_ON);
         sg.scale(device, device);
@@ -194,6 +194,7 @@ class PoiIcons {
 
     static void clearCache() {
         SPRITES.clear();
+        SPRITE_PIXELS.set(0);
         PICTURES.clear();
         // Keyed by the icons cleared here, which would stay reachable through their rings.
         OUTLINES.clear();
@@ -257,7 +258,7 @@ class PoiIcons {
 
     /** The game's round frame as its own icons have it (a bank's, painted grey within); our disc while none is loaded. */
     static BufferedImage frame() {
-        BufferedImage model = GameIcons.get(PoiType.BANK);
+        var model = GameIcons.get(PoiType.BANK);
         model = model != null ? model : GameIcons.get(PoiType.ANVIL);
         if (model == null) {
             return badge("FRAME");
@@ -319,7 +320,7 @@ class PoiIcons {
         // The origin and unit; U moves them until the path is painted.
         double x = x0, y = y0, s = s0;
         Path2D pen = new Path2D.Double();
-        for (String op : ops.split(";")) {
+        for (var op : ops.split(";")) {
             var t = op.trim().split(" ");
             var a = new double[8];
             for (int i = 1; i < t.length; i++) {
@@ -376,7 +377,7 @@ class PoiIcons {
                     break;
                 case "W":
                 case "w":
-                    shape(g, new RoundRectangle2D.Double(px, py, w, h, s * a[5], s * a[5]), fill);
+                    shape(g, MapView.roundRect(px, py, w, h, s * a[5]), fill);
                     break;
                 case "c":
                     g.fill(PlayerMarker.circle(px, py, w));

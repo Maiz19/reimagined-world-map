@@ -22,7 +22,8 @@ class PartyOverlay implements MapView.Overlay {
     /** Distinct from the player's yellow and the icon colours. */
     static final Color[] COLORS = Arrays.stream(new int[]{0x40c8ff, 0xff69b4, 0x5ae678, 0xff8c3c, 0xaa82ff, 0x3ce6d2,
         0xff5a5a, 0xc8e650}).mapToObj(Color::new).toArray(Color[]::new);
-    static final Color LABEL_BACKGROUND = new Color(20, 20, 24, 200);
+    static final Color LABEL_BACKGROUND = new Color(20, 20, 24, 200), INITIAL_INK = new Color(15, 15, 20);
+    static final BasicStroke[] STROKES = {new BasicStroke(1f), new BasicStroke(2f), new BasicStroke(3f)};
     static final Font NAME_FONT = PlayerMarker.FONT, SMALL_FONT = MapView.SMALL_FONT;
 
     final PartyMap party;
@@ -67,9 +68,9 @@ class PartyOverlay implements MapView.Overlay {
     public void paint(Graphics2D g, MapView projection) {
         var all = party.markers();
         if (all.isEmpty()) {
-            party.ticker.painted(false);
             return;
         }
+        long now = System.currentTimeMillis();
         g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
         boolean rising = false;
         // This map's party list (the projection is the map itself): its choice, its hover and its ticker.
@@ -85,18 +86,21 @@ class PartyOverlay implements MapView.Overlay {
             // Only the member clicked and the one under the mouse on this map show a name.
             paintMarker(g, projection, marker, at, x, y, party.myWorld,
                 widget != null && widget.selected() == marker.id, widget != null && widget.hovered == marker.id,
-                party.members.foe(marker.id, System.currentTimeMillis()));
-            rising |= paintLoot(g, projection, marker, x, y);
+                party.members.foe(marker.id, now));
+            rising |= paintLoot(g, projection, marker, x, y, now);
             rising |= x > -120 && x < projection.width() + 120 && y > -80 && y < projection.height() + 80
-                && paintXp(g, party.xp(marker.id), party::skill, x + 14, y - 6);
+                && paintXp(g, party.members.drops(marker.id, now), party::skill, x + 14, y - 6);
             if (back != null) {
                 g.setTransform(back);
             }
         }
-        (widget != null ? widget.ticker : party.ticker).painted(rising);
+        if (widget != null) {
+            widget.ticker.painted(rising);
+        }
     }
 
-    static final Color UNTRADEABLE = new Color(240, 210, 120);
+    static final Color UNTRADEABLE = new Color(240, 210, 120),
+        VAL_INSANE = new Color(255, 102, 178), VAL_HIGH = new Color(153, 255, 153), VAL_MED = new Color(102, 178, 255);
 
     /** "1.2M", "450K", as Ground Items writes values. */
     static String shortValue(long value) {
@@ -110,39 +114,37 @@ class PartyOverlay implements MapView.Overlay {
         return value < 1000 ? FriendsWidget.AMOUNT.format(value) : shortValue(value);
     }
 
+    static double fade(Graphics2D layer, long age, long span, double fadeAt) {
+        double t = min(1, age / (double) span);
+        layer.setComposite(getInstance(SRC_OVER, (float) max(0, t < fadeAt ? 1 : 1 - (t - fadeAt) / (1 - fadeAt))));
+        return 1 - pow(1 - t, 3);
+    }
+
     /** Drops rising above the marker, newest lowest; true while any shows. */
-    boolean paintLoot(Graphics2D g, MapView projection, Marker marker, double x, double y) {
-        var showing = party.members.loot(marker.id, System.currentTimeMillis());
-        if (showing.isEmpty()) {
+    boolean paintLoot(Graphics2D g, MapView projection, Marker marker, double x, double y, long now) {
+        var showing = party.members.loot(marker.id, now);
+        if (showing.isEmpty() || x < -120 || x > projection.width() + 120
+            || y < -40 || y > projection.height() + 100 + 22 * showing.size()) {
             return false;
         }
-        // Off screen: nothing to keep the map drawing for.
-        if (x < -120 || x > projection.width() + 120 || y < -40 || y > projection.height() + 40 + 22 * showing.size() + 60) {
-            return false;
-        }
-        long now = System.currentTimeMillis();
         on(g, layer -> {
             layer.setFont(NAME_FONT);
             var metrics = layer.getFontMetrics();
             for (int k = 0; k < showing.size(); k++) {
                 var drop = showing.get(k);
-                double t = min(1, (now - drop.at) / (double) PartyMembers.LOOT_MS), rise = 1 - pow(1 - t, 3);
-                float alpha = (float) (t < 0.75 ? 1 : 1 - (t - 0.75) / 0.25);
-                layer.setComposite(getInstance(SRC_OVER, max(0, alpha)));
-                double top = y - 22 - (showing.size() - 1 - k) * 22 - rise * 50;
-                String text = drop.name != null ? drop.name : coins(drop.value);
-                BufferedImage icon = party.item(drop.item, drop.quantity);
+                double top = y - 22 - (showing.size() - 1 - k) * 22 - fade(layer, now - drop.at, PartyMembers.LOOT_MS, 0.75) * 50;
+                var text = drop.name != null ? drop.name : coins(drop.value);
+                var icon = party.item(drop.item, drop.quantity);
                 int iconW = icon == null ? 0 : 26;
                 double width = iconW + metrics.stringWidth(text) + 10, left = x - width / 2;
-                layer.setColor(new Color(20, 20, 24, 190));
-                layer.fill(new RoundRectangle2D.Double(left, top - 12, width, 22, 10, 10));
+                layer.setColor(LABEL_BACKGROUND);
+                layer.fill(MapView.roundRect(left, top - 12, width, 22, 10));
                 if (icon != null) {
                     layer.drawImage(icon, (int) left + 2, (int) top - 12, 26, 22, null);
                 }
-                // Ground Items' colours for a value: medium, high, insane.
                 TextSprites.shadowed(layer, text, (float) (left + iconW + 5), (float) top + 3,
-                    drop.name != null ? UNTRADEABLE : drop.value >= 10_000_000 ? new Color(255, 102, 178)
-                    : drop.value >= 1_000_000 ? new Color(153, 255, 153) : new Color(102, 178, 255));
+                    drop.name != null ? UNTRADEABLE : drop.value >= 10_000_000 ? VAL_INSANE
+                    : drop.value >= 1_000_000 ? VAL_HIGH : VAL_MED);
             }
         });
         return true;
@@ -159,18 +161,15 @@ class PartyOverlay implements MapView.Overlay {
         long now = System.currentTimeMillis();
         on(g, layer -> {
             layer.setFont(SMALL_FONT);
+            var metrics = layer.getFontMetrics();
             for (int k = 0; k < showing.size(); k++) {
                 var drop = showing.get(k);
-                double t = min(1, (now - drop.at) / (double) PartyMembers.DROP_MS);
-                layer.setComposite(getInstance(SRC_OVER, (float) max(0, t < 0.7 ? 1 : 1 - (t - 0.7) / 0.3)));
-                double top = y - (showing.size() - 1 - k) * 15 - (1 - pow(1 - t, 3)) * 30;
-                BufferedImage icon = icons.apply(drop.skill);
-                String amount = "+" + FriendsWidget.AMOUNT.format(drop.amount);
+                double top = y - (showing.size() - 1 - k) * 15 - fade(layer, now - drop.at, PartyMembers.DROP_MS, 0.7) * 30;
+                var icon = icons.apply(drop.skill);
+                var amount = "+" + FriendsWidget.AMOUNT.format(drop.amount);
                 float tx = (float) x + (icon == null ? 0 : 15);
-                // A backdrop, so it reads over the map or a page.
-                layer.setColor(new Color(20, 20, 24, 170));
-                layer.fill(new RoundRectangle2D.Double(x - 2, top - 12, tx - x + layer.getFontMetrics().stringWidth(amount)
-                    + 5, 15, 6, 6));
+                layer.setColor(LABEL_BACKGROUND);
+                layer.fill(MapView.roundRect(x - 2, top - 12, tx - x + metrics.stringWidth(amount) + 5, 15, 6));
                 if (icon != null) {
                     layer.drawImage(icon, (int) x, (int) top - 11, 13, 13, null);
                 }
@@ -189,7 +188,7 @@ class PartyOverlay implements MapView.Overlay {
         float alpha = marker.alpha * (otherFloor ? 0.6f : 1);
         on(g, layer -> {
             layer.setComposite(getInstance(SRC_OVER, alpha));
-            Color color = color(marker.id);
+            var color = color(marker.id);
             double r = 7.5;
             var disc = circle(x, y, r);
             if (marker.house) {
@@ -208,19 +207,19 @@ class PartyOverlay implements MapView.Overlay {
             } else {
                 layer.setColor(color);
                 layer.fill(disc);
-                String initial = marker.name == null || marker.name.isEmpty() ? "?"
+                var initial = marker.name == null || marker.name.isEmpty() ? "?"
                     : marker.name.substring(0, 1).toUpperCase(Locale.ROOT);
                 layer.setFont(NAME_FONT);
                 var metrics = layer.getFontMetrics();
-                layer.setColor(new Color(15, 15, 20));
+                layer.setColor(INITIAL_INK);
                 text(layer, initial, x - metrics.stringWidth(initial) / 2.0, y + metrics.getAscent() / 2.0 - 1.5);
             }
             // White: gold would read as the local player's yellow marker.
-            ring(layer, disc, 2f, Color.WHITE);
-            ring(layer, circle(x, y, r + 2), 1f, color);
+            ring(layer, disc, 2, Color.WHITE);
+            ring(layer, circle(x, y, r + 2), 1, color);
             if (chosen) {
-                ring(layer, circle(x, y, r + 5), 3f, Color.WHITE);
-                ring(layer, circle(x, y, r + 8), 2f, color);
+                ring(layer, circle(x, y, r + 5), 3, Color.WHITE);
+                ring(layer, circle(x, y, r + 8), 2, color);
             }
             if (foe != null) {
                 paintFoe(layer, foe, x - r - 7, y, alpha);
@@ -246,7 +245,7 @@ class PartyOverlay implements MapView.Overlay {
             var metrics = layer.getFontMetrics();
             int width = max(FOE_BAR, metrics.stringWidth(foe.name)) + 10, height = metrics.getHeight() + 9;
             double left = right - 5 - width, top = y - height / 2.0;
-            var box = new RoundRectangle2D.Double(left, top, width, height, 8, 8);
+            var box = MapView.roundRect(left, top, width, height, 8);
             var tail = new Path2D.Double();
             tail.moveTo(right - 5, y - 4);
             tail.lineTo(right, y);
@@ -255,7 +254,7 @@ class PartyOverlay implements MapView.Overlay {
             layer.setColor(LABEL_BACKGROUND);
             layer.fill(box);
             layer.fill(tail);
-            ring(layer, box, 1f, FOE);
+            ring(layer, box, 1, FOE);
             double mid = left + width / 2.0;
             TextSprites.shadowed(layer, foe.name, (float) (mid - metrics.stringWidth(foe.name) / 2.0),
                 (float) (top + 1 + metrics.getAscent()), Color.WHITE);
@@ -281,16 +280,16 @@ class PartyOverlay implements MapView.Overlay {
         }
     }
 
-    static void ring(Graphics2D g, Shape shape, float width, Color color) {
-        g.setStroke(new BasicStroke(width));
+    static void ring(Graphics2D g, Shape shape, int width, Color color) {
+        g.setStroke(STROKES[width - 1]);
         g.setColor(color);
         g.draw(shape);
     }
 
     static void paintLabel(Graphics2D g, Marker marker, double x, double top, Color color,
         boolean otherFloor, boolean otherWorld) {
-        String name = marker.label();
-        String detail = detail(marker, otherFloor, otherWorld);
+        var name = marker.label();
+        var detail = detail(marker, otherFloor, otherWorld);
         g.setFont(NAME_FONT);
         var nameMetrics = g.getFontMetrics();
         int nameWidth = nameMetrics.stringWidth(name);
@@ -299,10 +298,10 @@ class PartyOverlay implements MapView.Overlay {
         int width = max(nameWidth, detailWidth) + 10;
         int height = nameMetrics.getHeight() + (detail == null ? 0 : smallMetrics.getHeight()) + 2;
         double left = x - width / 2.0;
-        var box = new RoundRectangle2D.Double(left, top, width, height, 8, 8);
+        var box = MapView.roundRect(left, top, width, height, 8);
         g.setColor(LABEL_BACKGROUND);
         g.fill(box);
-        ring(g, box, 1f, color);
+        ring(g, box, 1, color);
         double textLeft = x - nameWidth / 2.0;
         float baseline = (float) (top + 1 + nameMetrics.getAscent());
         g.setColor(Color.WHITE);

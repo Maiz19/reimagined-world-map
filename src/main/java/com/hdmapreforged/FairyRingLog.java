@@ -48,28 +48,41 @@ final class FairyRingLog {
      * scrolls; again for another code or when the log opens again.
      */
     @Subscribe
+    public void onGameStateChanged(GameStateChanged event) {
+        if (event.getGameState() != GameState.LOGGED_IN) {
+            open = false;
+            scrolledTo = null;
+        }
+    }
+
+    @Subscribe
     public void onPostClientTick(PostClientTick event) {
         List<String> codes = open ? codes(routes.shown) : List.of();
         if (codes.isEmpty()) {
             return;
         }
-        Client client = routes.client;
-        Widget contents = client.getWidget(InterfaceID.FairyringsLog.CONTENTS);
-        // Favourites' codes in green too; the list scrolls to the first code's row.
-        Widget faves = client.getWidget(InterfaceID.FairyringsLog.FAVES);
-        mark(faves == null ? null : faves.getStaticChildren(), codes);
+        var client = routes.client;
+        var contents = client.getWidget(InterfaceID.FairyringsLog.CONTENTS);
         Widget[] rows = contents == null ? null : contents.getDynamicChildren();
         // None green: drawn anew since the last frame, with the game's scroll.
         boolean drawn = rows == null || Arrays.stream(rows).noneMatch(row -> row != null && row.getTextColor() == GREEN);
-        Widget first = mark(rows, codes);
+        boolean sameCode = codes.get(0).equals(scrolledTo);
+        if (!drawn && sameCode) {
+            if (contents.getScrollY() != scrolledY) {
+                holding = false;
+            }
+            return;
+        }
+        // Favourites' codes in green too; the list scrolls to the first code's row.
+        var faves = client.getWidget(InterfaceID.FairyringsLog.FAVES);
+        mark(faves == null ? null : faves.getStaticChildren(), codes);
+        var first = mark(rows, codes);
         if (first == null) {
             return;
         }
-        if (!codes.get(0).equals(scrolledTo)) {
+        if (!sameCode) {
             scrolledTo = codes.get(0);
             holding = drawn = true;
-        } else if (!drawn && contents.getScrollY() != scrolledY) {
-            holding = false; // the user's own scroll
         }
         if (!holding || !drawn) {
             return;
@@ -84,7 +97,7 @@ final class FairyRingLog {
     /** Colours the codes among these widgets green; the first code's widget, or null. */
     static Widget mark(Widget[] widgets, List<String> codes) {
         Widget first = null;
-        for (Widget widget : widgets == null ? new Widget[0] : widgets) {
+        for (var widget : widgets == null ? new Widget[0] : widgets) {
             // The game writes the codes spaced out: "B K R".
             int at = widget == null ? -1 : codes.indexOf(String.valueOf(widget.getText()).replace(" ", ""));
             if (at >= 0) {

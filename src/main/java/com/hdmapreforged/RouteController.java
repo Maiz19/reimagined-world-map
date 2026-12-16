@@ -225,7 +225,7 @@ final class RouteController {
         if (isSea(player) && !isSea(end)) {
             return false;
         }
-        return end >= 0 && Tiles.near(player, end, ARRIVED) || target >= 0 && Tiles.near(player, target, ARRIVED);
+        return end >= 0 && near(player, end, ARRIVED) || target >= 0 && near(player, target, ARRIVED);
     }
 
     boolean onRoute(int player) {
@@ -284,7 +284,7 @@ final class RouteController {
                 } catch (Throwable e) {
                     log.warn("Route search to {} failed", format(searched), e);
                 } finally {
-                    Route done = result != null ? result : new Route(NONE, List.of(), 0, searched, -1, false, false, 0);
+                    var done = result != null ? result : new Route(NONE, List.of(), 0, searched, -1, false, false, 0);
                     callbacks.execute(() -> finished(cancel, searched, request, user, done));
                 }
             });

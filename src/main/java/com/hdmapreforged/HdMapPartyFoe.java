@@ -2,6 +2,7 @@ package com.hdmapreforged;
 
 import lombok.*;
 import net.runelite.client.party.messages.*;
+import net.runelite.client.util.*;
 
 /**
  * The NPC a party member fights and its health as their game shows it (its health bar's ratio of its scale), sent when
@@ -20,7 +21,7 @@ public class HdMapPartyFoe extends PartyMemberMessage {
     }
 
     boolean fighting() {
-        return i >= 0 && n != null && !n.isBlank();
+        return i >= 0 && !name().isEmpty();
     }
 
     int npc() {
@@ -29,7 +30,7 @@ public class HdMapPartyFoe extends PartyMemberMessage {
 
     /** At most 40 characters, no tags. */
     String name() {
-        String plain = n == null ? "" : n.replaceAll("<[^>]*>", "").trim();
+        var plain = n == null ? "" : Text.removeTags(n).trim();
         return plain.length() > 40 ? plain.substring(0, 40) : plain;
     }
 

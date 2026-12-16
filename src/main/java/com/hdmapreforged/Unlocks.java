@@ -42,8 +42,8 @@ final class Unlocks {
             var names = new HashSet<String>();
             var ids = new TreeSet<Integer>();
             var varpIds = new TreeSet<Integer>();
-            for (Needs need : needs) {
-                for (String quest : need.quests.split(";")) {
+            for (var need : needs) {
+                for (var quest : need.quests.split(";")) {
                     names.add(quest.trim().toLowerCase(ROOT).replace(STARTED, ""));
                 }
                 ids(need.varbits, ids, varpIds);
@@ -56,7 +56,7 @@ final class Unlocks {
         }
 
         void add(String name) {
-            for (Quest quest : Quest.values()) {
+            for (var quest : Quest.values()) {
                 if (quest.getName().equalsIgnoreCase(name)) {
                     quests.add(quest);
                 }
@@ -76,7 +76,7 @@ final class Unlocks {
     /** Client thread only. Quests run a client script each, so unless {@code checkQuests} they come from {@code previous}. */
     static Unlocks capture(Client client, Watched watched, Unlocks previous, boolean checkQuests) {
         var unlocks = new Unlocks();
-        for (Skill skill : Skill.values()) {
+        for (var skill : Skill.values()) {
             if (!"Overall".equals(skill.getName())) {
                 unlocks.levels.put(skill.getName().toLowerCase(ROOT), client.getRealSkillLevel(skill));
             }
@@ -84,14 +84,14 @@ final class Unlocks {
         unlocks.levels.put("total", client.getTotalLevel());
         // "32 Quest" in a requirement: quest points.
         unlocks.levels.put("quest", client.getVarpValue(QP));
-        Player player = client.getLocalPlayer();
+        var player = client.getLocalPlayer();
         if (player != null) {
             unlocks.levels.put("combat", player.getCombatLevel());
         }
         if (checkQuests || previous == null) {
-            for (Quest quest : watched.quests) {
+            for (var quest : watched.quests) {
                 var state = quest.getState(client);
-                String name = quest.getName().toLowerCase(ROOT);
+                var name = quest.getName().toLowerCase(ROOT);
                 unlocks.quests.put(name, state == QuestState.FINISHED);
                 unlocks.started.put(name, state != QuestState.NOT_STARTED);
             }
@@ -118,7 +118,7 @@ final class Unlocks {
     }
 
     static void ids(String column, Set<Integer> varbits, Set<Integer> varps) {
-        Matcher matcher = VAR.matcher(column);
+        var matcher = VAR.matcher(column);
         while (matcher.find()) {
             int id = number(matcher.group(2));
             if (id >= 0) {
@@ -127,9 +127,9 @@ final class Unlocks {
         }
     }
 
-    /** -1 when too long to be one (a broken line). */
+    /** -1 when too long or non-digits (a broken line). */
     static int number(String digits) {
-        return digits.length() <= 9 ? Integer.parseInt(digits) : -1;
+        return digits.length() <= 9 && Requirements.isNumber(digits) ? Integer.parseInt(digits) : -1;
     }
 
     /** Whether a home or minigame teleport still waits out its cooldown at this minute (since 1970). */
@@ -145,8 +145,8 @@ final class Unlocks {
         if (line.skill != null) {
             // "130 Attack+Strength": the levels added up (the Warriors' Guild).
             int sum = 0;
-            for (String skill : line.skill.split("\\+")) {
-                Integer level = levels.get(skill.trim().toLowerCase(ROOT));
+            for (var skill : line.skill.split("\\+")) {
+                var level = levels.get(skill.trim().toLowerCase(ROOT));
                 if (level == null) {
                     return null;
                 }
@@ -155,10 +155,10 @@ final class Unlocks {
             return sum >= line.level;
         }
         if (line.quest != null) {
-            String quest = line.quest.toLowerCase(ROOT);
+            var quest = line.quest.toLowerCase(ROOT);
             if (quest.endsWith(STARTED)) {
-                String name = quest.substring(0, quest.length() - STARTED.length());
-                Boolean begun = started.get(name);
+                var name = quest.substring(0, quest.length() - STARTED.length());
+                var begun = started.get(name);
                 // Finished is begun; not finished alone does not say whether it was begun.
                 return begun != null ? begun : Boolean.TRUE.equals(quests.get(name)) ? Boolean.TRUE : null;
             }
@@ -170,8 +170,8 @@ final class Unlocks {
     /** False only when a requirement is certainly not met. */
     /** A quest start icon's dot: green finished, yellow started, red not; null when not read. */
     Color questColor(String name) {
-        String key = name.toLowerCase(ROOT);
-        Boolean done = quests.get(key);
+        var key = name.toLowerCase(ROOT);
+        var done = quests.get(key);
         return done == null ? null : done ? Color.GREEN : Boolean.TRUE.equals(started.get(key)) ? Color.YELLOW
             : Color.RED;
     }
@@ -180,7 +180,7 @@ final class Unlocks {
         if (needs.isEmpty()) {
             return true;
         }
-        Boolean known = usable.get(needs);
+        var known = usable.get(needs);
         if (known != null) {
             return known;
         }
@@ -196,7 +196,7 @@ final class Unlocks {
 
     /** Whether the Lumbridge & Draynor Elite Diary is known to be done. */
     boolean lumbridgeElite() {
-        Integer value = varbits.get(LUMBRIDGE_ELITE);
+        var value = varbits.get(LUMBRIDGE_ELITE);
         return value != null && value == 1;
     }
 
@@ -209,12 +209,12 @@ final class Unlocks {
      * of those with a ^ are above their number (the Nightmare Zone's quests).
      */
     static boolean vars(String column, Map<Integer, Integer> varbits, Map<Integer, Integer> varps) {
-        Matcher matcher = VAR.matcher(column);
+        var matcher = VAR.matcher(column);
         int of = column.indexOf(" of "), some = of < 0 ? 0 : number(column.substring(0, of));
         while (matcher.find()) {
             int id = number(matcher.group(2)), wanted = number(matcher.group(4));
             Integer value = id < 0 ? null : (matcher.group(1).isEmpty() ? varbits : varps).get(id);
-            String op = matcher.group(3);
+            var op = matcher.group(3);
             boolean ok = value == null || wanted < 0 || (op.equals("=") ? value == wanted : op.equals("<") ? value < wanted
                 : op.equals("&") ? (value & wanted) != 0 : value > wanted);
             if (op.equals("^")) {

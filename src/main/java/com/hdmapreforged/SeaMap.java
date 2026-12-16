@@ -28,7 +28,7 @@ final class SeaMap {
     }
 
     /** Per region, per 16×16 block: the level needed, NONE or CLOSED; null when no sea. */
-    final byte[][] blocks = new byte[1 << 15][];
+    final byte[][] blocks = new byte[1 << 16][];
     final List<Area> areas;
 
     /**
@@ -61,9 +61,6 @@ final class SeaMap {
             return NONE;
         }
         int region = (cellX >> 4) << 8 | (cellY >> 4);
-        if (region >= 1 << 15) {
-            return NONE;
-        }
         var cells = blocks[region];
         return cells == null ? NONE : cells[(cellX & 15) << 4 | (cellY & 15)];
     }

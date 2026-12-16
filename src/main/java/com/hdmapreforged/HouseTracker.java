@@ -136,7 +136,7 @@ final class HouseTracker {
     void restore(Set<String> saved) {
         features.clear();
         var known = Pathfinder.list("house features");
-        for (String f : saved) {
+        for (var f : saved) {
             // Without the map version's list (not come yet, or an older version) all are kept, as they are saved back.
             if (f.startsWith("portal:") || f.startsWith("nexus:") || f.startsWith("box:") || known.isEmpty()
                 || known.contains(f)) {

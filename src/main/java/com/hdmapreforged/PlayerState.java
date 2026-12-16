@@ -4,28 +4,23 @@ import java.util.*;
 import lombok.*;
 
 /** What a route may use, taken on the client thread and read elsewhere. Immutable. */
+@With
 @AllArgsConstructor(access = AccessLevel.PRIVATE)
 class PlayerState {
     static final PlayerState UNKNOWN = new PlayerState(ItemSnapshot.NONE, 1, false, new int[0], true, false, -1,
         false, Set.of(), true);
 
-    @With
     final ItemSnapshot items;
-    @With
     final int sailingLevel;
     /** Pandemonium done: the player can sail their own boat. */
-    @With
     final boolean sailing;
     final int[] boats;
     /** Per boat of {@link #boats}: its teleport focus, 0 none, 1 (Summon Boat), 2 greater (also Teleport to Boat). */
-    @With
     final int[] boatFocus;
     final boolean running;
-    @With
     final boolean inHouse;
     /** In a house: where its portal leads out; outside: one's own house portal. -1 when not known. */
     final int houseExit;
-    @With
     final boolean ownHouse;
     final Set<String> houseFeatures;
     /** House teleports land inside (the house option Teleport Inside, as it is at first); else at the house portal. */
@@ -34,10 +29,8 @@ class PlayerState {
      * In an area whose way out leads back to where one came from (ReturnAreas: the Rune essence mine): where that is;
      * else -1.
      */
-    @With
     final int returnExit;
     /** With the bank's items too ({@link #withBank}): what is carried without them; else null. */
-    @With
     final ItemSnapshot carried;
 
     PlayerState(ItemSnapshot items, int sailingLevel, boolean sailing, int[] boats, boolean running, boolean inHouse,

@@ -61,7 +61,7 @@ public class HdMapPartyLocation extends PartyMemberMessage {
         if (raw == null || raw.length() > MAX_RAW_NAME) {
             return null;
         }
-        String name = Text.removeTags(raw);
+        var name = Text.removeTags(raw);
         if (stripBrackets) {
             name = name.replace('<', ' ');
         }

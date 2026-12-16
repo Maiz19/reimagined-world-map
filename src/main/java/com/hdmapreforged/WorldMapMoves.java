@@ -26,7 +26,7 @@ class WorldMapMoves {
 
     static Move last(List<Move> moves, Predicate<Move> fits) {
         for (int i = moves.size() - 1; i >= 0; i--) {
-            Move move = moves.get(i);
+            var move = moves.get(i);
             if (fits.test(move)) {
                 return move;
             }
@@ -35,15 +35,17 @@ class WorldMapMoves {
     }
 
     static WorldPoint toWorld(int mapId, WorldPoint drawn) {
-        Move found = last(move -> move.map == mapId && inside(move, drawn.getX(), drawn.getY()));
-        return found == null ? drawn : new WorldPoint(drawn.getX() + found.dx, drawn.getY() + found.dy,
-            Math.min(3, found.plane + Math.min(drawn.getPlane(), found.planes - 1)));
+        return apply(last(move -> move.map == mapId && inside(move, drawn.getX(), drawn.getY())), drawn);
     }
 
     /** As the map of everything draws them: a moved part is drawn where its own map draws it. */
     static WorldPoint fromDrawnAnywhere(WorldPoint drawn) {
-        Move found = last(move -> inside(move, drawn.getX(), drawn.getY()));
-        return found == null ? drawn : toWorld(found.map, drawn);
+        return apply(last(move -> inside(move, drawn.getX(), drawn.getY())), drawn);
+    }
+
+    static WorldPoint apply(Move found, WorldPoint drawn) {
+        return found == null ? drawn : new WorldPoint(drawn.getX() + found.dx, drawn.getY() + found.dy,
+            Math.min(3, found.plane + Math.min(drawn.getPlane(), found.planes - 1)));
     }
 
     /** Whether map {@code mapId} draws a moved part of the game at this spot (the Dagannoth Kings' lair). */

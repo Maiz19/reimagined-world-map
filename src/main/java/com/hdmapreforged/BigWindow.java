@@ -81,11 +81,7 @@ class BigWindow {
         this.saveBounds = saveBounds;
         this.isMapKey = isMapKey;
         screen.view.windowControls = this;
-        var decoded = decode(savedBounds);
-        if (decoded != null) {
-            relative = (Rectangle2D) decoded[0];
-            maximised = (Boolean) decoded[1];
-        }
+        restore(savedBounds);
         screen.layOut();
         screen.view.addMouseListener(new MouseAdapter() {
             public void mouseReleased(MouseEvent e) {
@@ -122,7 +118,7 @@ class BigWindow {
     }
 
     void open() {
-        Canvas canvas = client.getCanvas();
+        var canvas = client.getCanvas();
         if (canvas == null || !canvas.isShowing()) {
             return;
         }
@@ -136,7 +132,7 @@ class BigWindow {
             window.setFocusableWindowState(false);
             window.addWindowFocusListener(new WindowAdapter() {
                 public void windowLostFocus(WindowEvent e) {
-                    window.setFocusableWindowState(false);
+                    e.getWindow().setFocusableWindowState(false);
                 }
             });
             window.setContentPane(new JLayer<>(frame(), new FirstClick()));
@@ -187,7 +183,7 @@ class BigWindow {
     static void typable(JTextComponent field) {
         field.addMouseListener(new MouseAdapter() {
             public void mousePressed(MouseEvent e) {
-                Window host = getWindowAncestor(field);
+                var host = getWindowAncestor(field);
                 if (host != null && !host.getFocusableWindowState()) {
                     host.setFocusableWindowState(true);
                     invokeLater(field::requestFocus);
@@ -201,7 +197,7 @@ class BigWindow {
      * active again; giveKeysBack then hands the keyboard to the game.
      */
     void followGame() {
-        Window frame = watchedFrame;
+        var frame = watchedFrame;
         if (window != null && frame != null && !window.isFocused()) {
             fromOutside = !frame.isActive();
             window.setFocusableWindowState(fromOutside);
@@ -230,7 +226,7 @@ class BigWindow {
 
     /** After a click on the map itself, the keyboard goes back to the game. */
     void giveKeysBack() {
-        Canvas canvas = watchedCanvas;
+        var canvas = watchedCanvas;
         // Open, and its window has the keyboard (its owner's last focused part gets it: setFocusableWindowState).
         if (isOpen() && window.isFocused() && !menuOpen() && canvas != null && canvas.isShowing()) {
             window.setFocusableWindowState(false);
@@ -238,7 +234,7 @@ class BigWindow {
     }
 
     JPanel frame() {
-        JPanel root = new JPanel(new BorderLayout()) {
+        var root = new JPanel(new BorderLayout()) {
             protected boolean processKeyBinding(KeyStroke ks, KeyEvent e, int condition, boolean pressed) {
                 return pressed && closeKey(e) || super.processKeyBinding(ks, e, condition, pressed);
             }
@@ -260,7 +256,7 @@ class BigWindow {
     }
 
     void place() {
-        Canvas canvas = watchedCanvas;
+        var canvas = watchedCanvas;
         if (window == null || canvas == null) {
             return;
         }
@@ -268,7 +264,7 @@ class BigWindow {
             close();
             return;
         }
-        Rectangle view = onScreen(canvas);
+        var view = onScreen(canvas);
         setHostBounds(maximised ? view : fit(relative, view));
     }
 
@@ -285,7 +281,7 @@ class BigWindow {
     }
 
     void setFromScreen(Rectangle bounds) {
-        Canvas canvas = watchedCanvas;
+        var canvas = watchedCanvas;
         if (canvas == null || !canvas.isShowing() || canvas.getWidth() <= 0 || canvas.getHeight() <= 0) {
             return;
         }
@@ -404,7 +400,7 @@ class BigWindow {
             setPreferredSize(new Dimension(100, 10));
             setCursor(getPredefinedCursor(MOVE_CURSOR));
             setToolTipText(PoiType.t("t23"));
-            Drag mouse = new Drag() {
+            var mouse = new Drag() {
                 public void mousePressed(MouseEvent e) {
                     if (isLeftMouseButton(e)) {
                         grab(e);
@@ -416,17 +412,17 @@ class BigWindow {
                         return;
                     }
                     if (maximised) {
-                        Canvas canvas = watchedCanvas;
+                        var canvas = watchedCanvas;
                         if (canvas == null || !canvas.isShowing()) {
                             return;
                         }
                         // Dragging a maximised window restores it under the mouse.
-                        Rectangle restored = fit(relative, onScreen(canvas));
+                        var restored = fit(relative, onScreen(canvas));
                         double along = (grab.x - start.x) / (double) max(1, start.width);
                         start = new Rectangle(grab.x - (int) (restored.width * along), start.y, restored.width, restored.height);
                         maximised = false;
                     }
-                    Point now = e.getLocationOnScreen();
+                    var now = e.getLocationOnScreen();
                     setFromScreen(new Rectangle(start.x + now.x - grab.x, start.y + now.y - grab.y, start.width, start.height));
                 }
 
@@ -492,9 +488,9 @@ class BigWindow {
             if (grab == null) {
                 return;
             }
-            Point now = e.getLocationOnScreen();
+            var now = e.getLocationOnScreen();
             int dx = now.x - grab.x, dy = now.y - grab.y;
-            Rectangle r = new Rectangle(start);
+            var r = new Rectangle(start);
             if ((edges & 1) != 0) {
                 int width = max(MIN_WIDTH, start.width - dx);
                 r.x = start.x + start.width - width;

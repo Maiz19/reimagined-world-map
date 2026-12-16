@@ -14,7 +14,7 @@ final class Planted {
     static final String KEY = "plantedSpiritTrees";
     /** The patch state of a grown spirit tree one can travel by. */
     static final int GROWN = 20;
-    volatile Set<String> grown = Collections.emptySet();
+    volatile Set<String> grown = Set.of();
 
     /** A stop of the travel table that needs a tree planted ("Only after planting a spirit tree here"). */
     static boolean planted(Poi stop) {
@@ -26,7 +26,7 @@ final class Planted {
     }
 
     void load(String saved) {
-        grown = saved == null || saved.isBlank() ? Collections.emptySet()
+        grown = saved == null || saved.isBlank() ? Set.of()
             : Collections.unmodifiableSet(new TreeSet<>(Arrays.asList(saved.split(","))));
     }
 
@@ -41,7 +41,7 @@ final class Planted {
             int[] read = patch.getValue();
             for (int i = 1; i < read.length; i++) {
                 if (read[i] == region) {
-                    String name = patch.getKey();
+                    var name = patch.getKey();
                     boolean stands;
                     try {
                         stands = varbit.applyAsInt(read[0]) == GROWN;

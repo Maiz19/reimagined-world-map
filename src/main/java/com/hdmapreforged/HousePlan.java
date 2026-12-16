@@ -137,7 +137,7 @@ final class HousePlan {
 
     /** As kept per account: the tiles deflated in Base64, the arrival, then per thing "node TAB name". */
     String encode() {
-        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        var bytes = new ByteArrayOutputStream();
         try (DeflaterOutputStream out = new DeflaterOutputStream(bytes)) {
             for (var floor : tiles) {
                 out.write(floor);
@@ -145,7 +145,7 @@ final class HousePlan {
         } catch (IOException e) {
             return null;
         }
-        StringBuilder text = new StringBuilder(Base64.getEncoder().encodeToString(bytes.toByteArray()))
+        var text = new StringBuilder(Base64.getEncoder().encodeToString(bytes.toByteArray()))
             .append('\n').append(arrival);
         things.forEach((node, name) -> text.append('\n').append(node).append('\t').append(name));
         return text.toString();

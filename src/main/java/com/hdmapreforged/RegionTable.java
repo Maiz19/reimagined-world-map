@@ -10,7 +10,6 @@ import java.util.concurrent.*;
  */
 class RegionTable {
     static final int[] NONE = new int[0];
-
     static final int ZONES = 8, ZONE = 8;
     /** A zone's owners as a bit mask over the region's owner list, one character (up to 6 owners). */
     static final String MASKS = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_-";
@@ -45,7 +44,7 @@ class RegionTable {
      */
     int[] zoneOwners(int x, int y) {
         int region = regionId(x, y);
-        String text = zones.get(region);
+        var text = zones.get(region);
         var ids = owners.get(region);
         if (text == null || ids == null || text.length() < ZONES * ZONES) {
             return null;

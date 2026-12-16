@@ -37,14 +37,14 @@ final class ItemSnapshot {
     }
 
     static ItemSnapshot of(Map<Integer, Long> carried, Set<Integer> unlimited) {
-        return new ItemSnapshot(Map.of(), Collections.unmodifiableSet(new HashSet<>(unlimited))).plus(carried);
+        return new ItemSnapshot(Map.of(), Set.copyOf(unlimited)).plus(carried);
     }
 
     /** These items and {@code more} (a bank's), with the same staff's runes. */
     ItemSnapshot plus(Map<Integer, Long> more) {
         var all = new HashMap<Integer, Long>(carried);
         more.forEach((id, n) -> add(all, id, n));
-        return new ItemSnapshot(Collections.unmodifiableMap(all), unlimited);
+        return new ItemSnapshot(Map.copyOf(all), unlimited);
     }
 
     static void add(Map<Integer, Long> into, int id, long quantity) {
@@ -70,11 +70,11 @@ final class ItemSnapshot {
         if (this == EVERYTHING || column == null || column.trim().isEmpty()) {
             return true;
         }
-        for (String all : ALL.split(column)) {
+        for (var all : ALL.split(column)) {
             boolean any = false, judged = false;
-            for (String alternative : ANY.split(all)) {
+            for (var alternative : ANY.split(all)) {
                 var parts = alternative.trim().split("=");
-                String token = parts[0].trim();
+                var token = parts[0].trim();
                 if (token.isEmpty()) {
                     continue;
                 }

@@ -6,7 +6,6 @@ import static com.hdmapreforged.FriendsWidget.*;
 import static com.hdmapreforged.MapView.*;
 
 import java.awt.*;
-import java.awt.geom.*;
 import java.awt.image.*;
 import java.util.*;
 import lombok.*;
@@ -22,6 +21,7 @@ class MemberPages {
     /** The page of what they gained this session. */
     static final int SESSION = 3;
     static final Color BOOSTED = new Color(120, 220, 120), DRAINED = new Color(230, 120, 110);
+    static final Orbs.Kind[] ORBS = Orbs.Kind.values();
     static final int SLOT_W = 48, SLOT_H = 40, SKILL_W = 74, SKILL_H = 30, TABS_H = 26;
     /** A session row: an item picture high. */
     static final int ROW_H = 34;
@@ -43,7 +43,6 @@ class MemberPages {
         return TABS_H + statusHeight(width) + BODY_H;
     }
 
-    /** Painted at (x, top), {@code width} wide; true while experience drops rise in it. */
     boolean paint(Graphics2D g, long id, double x, double top, int width, Clicks clicks, Runnable repaint) {
         var shared = party.members.gear(id);
         double tabW = width / (double) PAGES.length;
@@ -53,7 +52,7 @@ class MemberPages {
         }
         var metrics = g.getFontMetrics();
         for (int k = 0; k < PAGES.length; k++) {
-            var tab = new RoundRectangle2D.Double(x + k * tabW, top, tabW - 4, 20, 8, 8);
+            var tab = roundRect(x + k * tabW, top, tabW - 4, 20, 8);
             g.setColor(k == page ? new Color(70, 76, 88, 235) : clicks.hovered(tab) ? CONTROL_HOVER : new Color(40, 43, 50, 220));
             g.fill(tab);
             g.setColor(k == page ? Color.WHITE : new Color(180, 180, 186));
@@ -76,12 +75,13 @@ class MemberPages {
             double skillW = min(SKILL_W, width / 3.0), left = x + (width - 3 * skillW) / 2;
             for (int k = 0; k < HdMapPartyState.SKILLS; k++) {
                 double sx = left + (k % 3) * skillW, sy = y0 + (k / 3) * SKILL_H;
-                BufferedImage icon = party.skill(k);
+                var icon = party.skill(k);
                 if (icon != null) {
                     g.drawImage(icon, (int) sx + 2, (int) sy + 3, 16, 16, null);
                 }
-                g.setColor(levelColor(shared.boosted[k], shared.levels[k]));
-                text(g, level(shared.boosted[k], shared.levels[k]), sx + 22, sy + 16);
+                int now = shared.boosted[k], real = shared.levels[k];
+                g.setColor(now > real ? BOOSTED : now < real ? DRAINED : Color.WHITE);
+                text(g, level(now, real), sx + 22, sy + 16);
             }
         } else {
             double left = x + (width - (page == 0 ? 4 : 3) * slotW) / 2;
@@ -92,7 +92,7 @@ class MemberPages {
                 if (WORN[k] != null) {
                     double sx = left + WORN[k][0] * slotW, sy = y0 + WORN[k][1] * SLOT_H;
                     g.setColor(SearchResults.LIT);
-                    g.fill(new RoundRectangle2D.Double(sx + 2, sy + 1, slotW - 4, SLOT_H - 2, 8, 8));
+                    g.fill(roundRect(sx + 2, sy + 1, slotW - 4, SLOT_H - 2, 8));
                     slot(g, sx, sy, slotW, shared.equipment[k], 1);
                 }
             }
@@ -113,25 +113,25 @@ class MemberPages {
         var metrics = g.getFontMetrics();
         g.setColor(Color.WHITE);
         text(g, "Drops " + PartyOverlay.coins(got.value), x, y + 18);
-        String xp = "XP +" + AMOUNT.format(Arrays.stream(got.xp).sum());
+        var xp = "XP +" + AMOUNT.format(Arrays.stream(got.xp).sum());
         text(g, xp, x + w - metrics.stringWidth(xp), y + 18);
         // The best drops a row each, an item picture high; under them the skills most gained, three to a row.
         for (int k = 0; k < got.top.size(); k++) {
             var drop = got.top.get(k);
             slot(g, x - 4, y + 22 + k * ROW_H, slotW, drop.item, drop.quantity);
             g.setColor(drop.name != null ? PartyOverlay.UNTRADEABLE : WORLD);
-            String worth = drop.name != null ? drop.name : PartyOverlay.coins(drop.value);
+            var worth = drop.name != null ? drop.name : PartyOverlay.coins(drop.value);
             text(g, fit(worth, metrics, (int) (w - slotW)), x + slotW, y + 46 + k * ROW_H);
-            String name = drop.name != null ? drop.name : party.itemName(drop.item);
+            var name = drop.name != null ? drop.name : party.itemName(drop.item);
             if (name != null) {
-                clicks.add(new RoundRectangle2D.Double(x - 4, y + 22 + k * ROW_H, w + 4, ROW_H, 8, 8), () -> { },
+                clicks.add(roundRect(x - 4, y + 22 + k * ROW_H, w + 4, ROW_H, 8), () -> { },
                     drop.quantity > 1 ? AMOUNT.format(drop.quantity) + " × " + name : name);
             }
         }
         int[] best = got.best(6);
         double cell = w / 3;
         for (int k = 0; k < best.length; k++) {
-            BufferedImage icon = party.skill(best[k]);
+            var icon = party.skill(best[k]);
             double sx = x + k % 3 * cell, sy = y + 32 + SESSION_DROPS * ROW_H + k / 3 * 20;
             if (icon != null) {
                 g.drawImage(icon, (int) sx, (int) sy, 14, 14, null);
@@ -154,7 +154,7 @@ class MemberPages {
             {shared.run, 100}, {shared.special, 100}};
         for (int k = 0; k < orbs.length; k++) {
             Orbs.paint(g, (int) (x + k % perRow * (Orbs.WIDTH + gap)), (int) y + 2 + k / perRow * STATUS_H,
-                Orbs.Kind.values()[k], orbs[k][0], orbs[k][1], party::sprite);
+                ORBS[k], orbs[k][0], orbs[k][1], party::sprite);
         }
     }
 
@@ -162,7 +162,7 @@ class MemberPages {
     static double wrap(Graphics2D g, String text, double x, double y, int width) {
         var metrics = g.getFontMetrics();
         var line = new StringBuilder();
-        for (String word : text.split(" ")) {
+        for (var word : text.split(" ")) {
             if (line.length() > 0 && metrics.stringWidth(line + " " + word) > width) {
                 text(g, line.toString(), x, y);
                 y += metrics.getHeight();
@@ -184,9 +184,5 @@ class MemberPages {
     /** A skill as shown, boosted over real when they differ. */
     static String level(int now, int real) {
         return now == real ? String.valueOf(real) : now + "/" + real;
-    }
-
-    static Color levelColor(int now, int real) {
-        return now > real ? BOOSTED : now < real ? DRAINED : Color.WHITE;
     }
 }

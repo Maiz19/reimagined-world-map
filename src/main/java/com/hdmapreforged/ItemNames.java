@@ -14,7 +14,7 @@ import net.runelite.client.util.*;
  * read from Swing.
  */
 @RequiredArgsConstructor
-final class ItemNames implements IntFunction<String>, SearchResults.Prices {
+final class ItemNames implements IntFunction<String> {
     final ClientThread clientThread;
     final ItemManager itemManager;
     final Map<Integer, String> names = new ConcurrentHashMap<>();
@@ -31,8 +31,7 @@ final class ItemNames implements IntFunction<String>, SearchResults.Prices {
     final Map<Integer, AsyncBufferedImage> images = new LruMap<>(16, IMAGES);
 
     public int price(int id) {
-        Integer price = prices.get(id);
-        return price == null ? -1 : price;
+        return prices.getOrDefault(id, -1);
     }
 
     /** Shows the game's picture of an item in {@code label}, once loaded. */
@@ -41,7 +40,7 @@ final class ItemNames implements IntFunction<String>, SearchResults.Prices {
     }
 
     public String apply(int id) {
-        String name = names.get(id);
+        var name = names.get(id);
         return name != null || !looked.containsKey(id) ? name : "Item " + id;
     }
 
@@ -57,7 +56,7 @@ final class ItemNames implements IntFunction<String>, SearchResults.Prices {
     }
 
     boolean wanted(int id, long now) {
-        Long at = looked.get(id);
+        var at = looked.get(id);
         return at == null || now - at >= (names.containsKey(id) ? 10 * 60_000 : RETRY_MS);
     }
 

@@ -8,6 +8,7 @@ import java.util.stream.*;
 import lombok.*;
 
 /** The result of a search: the steps, and how the target was reached (or why not). */
+@With(PACKAGE)
 @AllArgsConstructor(access = PRIVATE)
 final class Route {
     enum Outcome {
@@ -55,7 +56,7 @@ final class Route {
 
         /** With {@code more} after what it says ("You lack: 3200 × Coins. Also needs: …"). */
         Said and(String more) {
-            String text = text();
+            var text = text();
             return more == null || more.isEmpty() ? this : text == null ? withNote(more) : lack != null
                 ? withLack(lack + ". " + more) : withBank(null).withNote(text + ". " + more);
         }
@@ -66,6 +67,7 @@ final class Route {
         }
     }
 
+    @With(PACKAGE)
     @AllArgsConstructor
     static final class Step {
         enum Kind {
@@ -77,17 +79,13 @@ final class Route {
         final Kind kind;
         /** Packed: all tiles walked or sea blocks sailed, or the two ends of a jump. */
         final int[] points;
-        @With(PACKAGE)
-        final String name;
-        @With(PACKAGE)
-        final String detail;
+        final String name, detail;
         final int cost;
         /** A walk's doors: for each, the index in {@link #points} of the tile it opens onto. */
         final int[] doors;
         final List<Obstacle> obstacles;
         /** Teleport or transport kind ("Hot air balloon"), to leave out all of that kind; or null. */
         final String category;
-        @With(PACKAGE)
         final Said said;
 
         int first() {
@@ -104,22 +102,16 @@ final class Route {
     }
 
     final Outcome outcome;
-    @With(PACKAGE)
     final List<Step> steps;
     /** Half ticks. */
     final int cost, target, end;
-    @With(PACKAGE)
-    final boolean exhausted;
-    final boolean limited;
+    final boolean exhausted, limited;
     final int nodes;
     /** Where a search that proved the target out of reach proved it out of reach from; else null. */
-    @With(PACKAGE)
     final Reached reached;
     /** Through the Wilderness though the player keeps out of it: no way around it gets there. */
-    @With(PACKAGE)
     final boolean viaWild;
     /** The search left out a step or jump into the Wilderness (kept out of it): through it, it may get further. */
-    @With(PACKAGE)
     final boolean keptOut;
 
     /** Without the extra weight of teleports kept for longer trips. */
@@ -134,7 +126,7 @@ final class Route {
 
     Route(Outcome outcome, List<Step> steps, int cost, int target, int end, boolean exhausted, boolean limited, int nodes,
         Reached reached) {
-        this(outcome, Collections.unmodifiableList(steps), cost, target, end, exhausted, limited, nodes, reached, false,
+        this(outcome, List.copyOf(steps), cost, target, end, exhausted, limited, nodes, reached, false,
             false);
     }
 
@@ -171,7 +163,7 @@ final class Route {
         // and back (its fairy ring), and in the house before it the bank is still to do.
         boolean banked = false, home = HousePlan.contains(player);
         for (int s = 0; s < steps.size(); s++) {
-            Step step = steps.get(s);
+            var step = steps.get(s);
             if (step.kind == Step.Kind.BANK) {
                 // Done only once what it takes out is used: standing at the bank it is still to do.
                 banked = true;
@@ -216,7 +208,7 @@ final class Route {
         }
         var left = new ArrayList<Step>();
         for (int s = bestStep; s < steps.size(); s++) {
-            Step step = steps.get(s);
+            var step = steps.get(s);
             if (s == bestStep && bestIndex > 0) {
                 var rest = Arrays.copyOfRange(step.points, bestIndex, step.points.length);
                 if (rest.length < 2) {
@@ -235,7 +227,7 @@ final class Route {
             }
             left.add(step);
         }
-        return withSteps(Collections.unmodifiableList(left)).withReached(null);
+        return withSteps(List.copyOf(left)).withReached(null);
     }
 
     static boolean sameLevel(int a, int b) {

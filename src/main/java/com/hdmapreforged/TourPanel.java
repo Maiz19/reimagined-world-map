@@ -2,6 +2,10 @@ package com.hdmapreforged;
 
 import static com.hdmapreforged.PoiType.t;
 import static com.hdmapreforged.SearchResults.*;
+import static com.hdmapreforged.Tour.*;
+import static java.awt.BorderLayout.*;
+import static javax.swing.Box.*;
+import static net.runelite.client.ui.ColorScheme.*;
 
 import java.awt.*;
 import java.awt.datatransfer.*;
@@ -107,13 +111,13 @@ final class TourPanel {
     }
 
     JComponent section(int width) {
-        JPanel panel = column();
+        var panel = column();
         var tours = new ArrayList<Tour>(actions.tours());
-        Tour current = Tour.named(tours, actions.editingName());
+        var current = named(tours, actions.editingName());
 
         if (back != null) {
             panel.add(tip(link(back, this::close, width), t("tpBack")));
-            panel.add(Box.createVerticalStrut(4));
+            panel.add(createVerticalStrut(4));
         }
 
         // A route name may come from text pasted in (Import): shown as written, never as HTML.
@@ -129,18 +133,22 @@ final class TourPanel {
         int wide = Math.max(100, width - 60);
         which.setMaximumSize(new Dimension(wide, which.getPreferredSize().height));
         panel.add(row(which, button("New", () -> {
-            if (tours.size() < Tour.MAX_TOURS) {
-                String name = Tour.unique(tours, "Route " + (tours.size() + 1));
+            if (tours.size() < MAX_TOURS) {
+                var name = unique(tours, "Route " + (tours.size() + 1));
                 tours.add(new Tour(name, new ArrayList<>()));
                 save(tours, name);
             }
         })));
-        String running = actions.runningTour();
-        JTextField name = new JTextField(current.name, 14);
+        var running = actions.runningTour();
+        var name = new JTextField(current.name, 14);
         name.setToolTipText(current.name.equals(running) ? "Stop the route to rename it" : t("tourName"));
         BigWindow.typable(name);
+        boolean[] deleted = {false};
         Runnable rename = () -> {
-            String typed = name.getText().trim();
+            if (deleted[0]) {
+                return;
+            }
+            var typed = name.getText().trim();
             // On the routes as saved now (a stop added meanwhile stays); once renamed none has the old name, so Enter and
             // the focus going after it save once.
             var all = new ArrayList<Tour>(actions.tours());
@@ -155,10 +163,10 @@ final class TourPanel {
                 && !current.name.equals(actions.runningTour())) {
                 var others = new ArrayList<Tour>(all);
                 others.remove(was);
-                String unique = Tour.unique(others, typed);
+                var unique = unique(others, typed);
                 all.set(all.indexOf(was), was.renamed(unique));
                 // A click on New or another route that took the focus keeps that one edited.
-                String editing = actions.editingName();
+                var editing = actions.editingName();
                 save(all, editing.equals(current.name) ? unique : editing);
             }
         };
@@ -173,26 +181,27 @@ final class TourPanel {
         name.setEnabled(!ordering && !current.name.equals(running));
         name.setMaximumSize(new Dimension(wide, name.getPreferredSize().height));
         JButton delete = button("Delete", () -> {
+            deleted[0] = true;
             tours.remove(current);
             save(tours, tours.isEmpty() ? "My route" : tours.get(0).name);
         });
         // Not while the fastest order is worked out; moving or removing stops neither.
         delete.setEnabled(!ordering);
         add(panel, 4, row(name, delete));
-        panel.add(Box.createVerticalStrut(8));
+        panel.add(createVerticalStrut(8));
 
         if (current.stops.isEmpty()) {
-            panel.add(text(t("tourEmpty"), ColorScheme.LIGHT_GRAY_COLOR, width));
+            panel.add(text(t("tourEmpty"), LIGHT_GRAY_COLOR, width));
         }
         for (int i = 0; i < current.stops.size(); i++) {
             int at = i;
             var stop = current.stops.get(i);
-            JPanel line = panel(new BorderLayout(4, 0));
-            String label = (i + 1) + ". " + stop.name;
-            line.add(current.repeats(i) ? tip(text(label, ColorScheme.MEDIUM_GRAY_COLOR, width - 114), t("tourRepeat"))
+            var line = panel(new BorderLayout(4, 0));
+            var label = (i + 1) + ". " + stop.name;
+            line.add(current.repeats(i) ? tip(text(label, MEDIUM_GRAY_COLOR, width - 114), t("tourRepeat"))
                 : stop.isKind() ? text(label, Color.WHITE, width - 114)
-                : link(label, () -> focus.accept(stop.point), width - 114), BorderLayout.CENTER);
-            JPanel moves = panel(new FlowLayout(FlowLayout.RIGHT, 2, 0));
+                : link(label, () -> focus.accept(stop.point), width - 114), CENTER);
+            var moves = panel(new FlowLayout(FlowLayout.RIGHT, 2, 0));
             JButton lock = small("", () -> {
                 current.stops.set(at, stop.locked(!stop.locked));
                 save(tours, current.name);
@@ -205,11 +214,11 @@ final class TourPanel {
                 current.stops.remove(at);
                 save(tours, current.name);
             }, "Remove this stop", true));
-            line.add(moves, BorderLayout.EAST);
+            line.add(moves, EAST);
             panel.add(capped(line));
-            panel.add(Box.createVerticalStrut(2));
+            panel.add(createVerticalStrut(2));
         }
-        JPanel go = row();
+        var go = row();
         if (running != null) {
             go.add(button("Stop " + running, () -> {
                 actions.clearRoute();
@@ -222,7 +231,7 @@ final class TourPanel {
             }));
         }
         if (current.stops.size() > 1) {
-            go.add(Box.createHorizontalStrut(4));
+            go.add(createHorizontalStrut(4));
             var loop = new JCheckBox("Loop", current.loop);
             loop.setOpaque(false);
             loop.setToolTipText(t("tourLoop"));
@@ -241,8 +250,8 @@ final class TourPanel {
             add(panel, 4, row(tip(withItems, t("tourOrderItems")), tip(fastest, t("tourOrderAll"))));
         }
         JButton export = choice("Export", what -> {
-            item(what, "This route", () -> copy(Tour.share(List.of(current)), "\"" + current.name + "\""));
-            item(what, "All routes", () -> copy(Tour.share(tours), tours.size() + " routes"));
+            item(what, "This route", () -> copy(share(List.of(current)), "\"" + current.name + "\""));
+            item(what, "All routes", () -> copy(share(tours), tours.size() + " routes"));
         });
         export.setEnabled(!current.stops.isEmpty());
         JButton doImport = button("Import", () -> importRoutes(tours));
@@ -250,14 +259,14 @@ final class TourPanel {
         add(panel, 4, row(tip(export, t("tourExport")), tip(doImport, t("tourImport"))));
 
         if (!current.avoid.isEmpty()) {
-            add(panel, 8, tip(text("Leaves out:", ColorScheme.LIGHT_GRAY_COLOR, width), t("tourLeavesOut")));
-            for (String avoided : new ArrayList<>(current.avoid)) {
-                JPanel line = panel(new BorderLayout(4, 0));
-                line.add(text(Tour.describe(avoided), Color.WHITE, width - 40), BorderLayout.CENTER);
+            add(panel, 8, tip(text("Leaves out:", LIGHT_GRAY_COLOR, width), t("tourLeavesOut")));
+            for (var avoided : new ArrayList<>(current.avoid)) {
+                var line = panel(new BorderLayout(4, 0));
+                line.add(text(describe(avoided), Color.WHITE, width - 40), CENTER);
                 line.add(small("✕", () -> {
                     current.avoid.remove(avoided);
                     save(tours, current.name);
-                }, t("tourUseAgain"), true), BorderLayout.EAST);
+                }, t("tourUseAgain"), true), EAST);
                 panel.add(capped(line));
             }
         }
@@ -282,7 +291,7 @@ final class TourPanel {
 
     /** Adds the routes with stops on the clipboard, each under a name not taken; the last added is the one edited. */
     void importRoutes(List<Tour> tours) {
-        var found = Tour.decode(actions.paste());
+        var found = decode(actions.paste());
         found.removeIf(t -> t.stops.isEmpty());
         if (found.isEmpty()) {
             actions.toast(t("importNone"));
@@ -290,18 +299,18 @@ final class TourPanel {
         }
         String last = null;
         int added = 0;
-        for (Tour t : found) {
-            if (tours.size() >= Tour.MAX_TOURS) {
+        for (var t : found) {
+            if (tours.size() >= MAX_TOURS) {
                 break;
             }
-            last = Tour.unique(tours, t.name);
+            last = unique(tours, t.name);
             tours.add(t.renamed(last));
             added++;
         }
         if (last != null) {
             save(tours, last);
         }
-        actions.toast(added < found.size() ? t("importSome", Tour.MAX_TOURS, added, found.size())
+        actions.toast(added < found.size() ? t("importSome", MAX_TOURS, added, found.size())
             : added == 1 ? t("imported", last) : t("importedMany", added));
     }
 
@@ -338,11 +347,11 @@ final class TourPanel {
 
     /** A row of {@code parts}, 4 pixels apart. */
     static JPanel row(JComponent... parts) {
-        JPanel row = panel(null);
+        var row = panel(null);
         row.setLayout(new BoxLayout(row, BoxLayout.X_AXIS));
         for (var part : parts) {
             if (row.getComponentCount() > 0) {
-                row.add(Box.createHorizontalStrut(4));
+                row.add(createHorizontalStrut(4));
             }
             row.add(part);
         }
@@ -351,7 +360,7 @@ final class TourPanel {
 
     /** Enabled when {@code usable} and not while the fastest order is worked out. */
     JButton small(String text, Runnable action, String tip, boolean usable) {
-        JButton button = tip(button(text, action), tip);
+        var button = tip(button(text, action), tip);
         button.setMargin(new Insets(0, 4, 0, 4));
         button.setEnabled(usable && !ordering);
         return button;

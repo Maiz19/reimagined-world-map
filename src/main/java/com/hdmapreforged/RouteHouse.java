@@ -135,7 +135,7 @@ public final class RouteHouse {
 
     /** Where the player stands in the scene; null before there is one. */
     LocalPoint me() {
-        Player player = routes.client.getLocalPlayer();
+        var player = routes.client.getLocalPlayer();
         return player == null ? null : player.getLocalLocation();
     }
 
@@ -146,9 +146,10 @@ public final class RouteHouse {
     /** The scene's first reading of one's tile since coming in. */
     int firstReading = NONE;
 
-    /** A scene tile of one's house on its plan. */
+    /** A scene tile of one's house on its plan, or -1 if outside the plan bounds. */
     int planNode(LocalPoint local, int plane) {
-        return node(local.getSceneX() - houseX, local.getSceneY() - houseY, plane);
+        int sx = local.getSceneX() - houseX, sy = local.getSceneY() - houseY;
+        return sx >= 0 && sy >= 0 && sx < SIZE && sy < SIZE ? node(sx, sy, plane) : -1;
     }
 
     @Subscribe
@@ -196,7 +197,7 @@ public final class RouteHouse {
             var flags = collision == null || collision[z] == null ? new int[0][] : collision[z].getFlags();
             for (int x = max(0, dx); x < min(SIZE, SIZE + dx); x++) {
                 for (int y = max(0, dy); y < min(SIZE, SIZE + dy); y++) {
-                    Tile tile = scene[z][x][y];
+                    var tile = scene[z][x][y];
                     // No ground (the void round the house) is no floor, though the game sets no flag there.
                     int f = tile == null || tile.getSceneTilePaint() == null && tile.getSceneTileModel() == null
                         || x >= flags.length || y >= flags[x].length ? CollisionDataFlag.BLOCK_MOVEMENT_FULL : flags[x][y];
@@ -219,7 +220,7 @@ public final class RouteHouse {
                         if (name == null) {
                             continue;
                         }
-                        String lower = name.toLowerCase(Locale.ROOT);
+                        var lower = name.toLowerCase(Locale.ROOT);
                         if (lower.endsWith(" space")) {
                             // Building mode's empty spaces (its varbit can come before the normal house loads).
                             house.scanAgain();
@@ -239,8 +240,12 @@ public final class RouteHouse {
         house.replaceFeatures(Set.of());
         names.forEach(house::seen);
         things.replaceAll((node, name) -> name.equals(RouteSource.NEXUS) ? nexus() : name);
-        int arrival = node(me.getSceneX() - dx, me.getSceneY() - dy, view.getPlane());
-        var from = new ArrayList<Integer>(List.of(arrival));
+        int sx = me.getSceneX() - dx, sy = me.getSceneY() - dy;
+        int arrival = sx >= 0 && sy >= 0 && sx < SIZE && sy < SIZE ? node(sx, sy, view.getPlane()) : -1;
+        var from = new ArrayList<Integer>();
+        if (arrival >= 0) {
+            from.add(arrival);
+        }
         things.forEach((node, name) -> {
             for (int d = 0; STAIRS.matcher(name).matches() && d < 9; d++) {
                 // From where the player stands; stairs lead to the floors above and below.
@@ -248,7 +253,7 @@ public final class RouteHouse {
             }
         });
         keepReachable(placed, from);
-        String exit = "Portal";
+        var exit = "Portal";
         for (var thing : things.entrySet()) {
             for (int d = 1; exit.equals(thing.getValue()) && d <= 3; d++) {
                 int north = thing.getKey() + d, y = Tiles.y(north) - Y;
@@ -259,12 +264,13 @@ public final class RouteHouse {
             }
         }
         // A house may have several superior gardens: a spirit tree in one and a fairy ring in another count as both.
-        var gardens = things.values().stream().filter(RouteHouse::garden).map(HouseTracker::feature)
+        var gardenSet = Set.of(GARDENS);
+        var gardens = things.values().stream().map(HouseTracker::feature).filter(f -> f != null && gardenSet.contains(f))
             .collect(Collectors.toSet());
         if (!gardens.isEmpty()) {
             boolean both = gardens.size() > 1 || gardens.contains(BOTH);
             var kept = new LinkedHashSet<String>(house.features());
-            kept.removeIf(Arrays.asList(GARDENS)::contains);
+            kept.removeAll(gardenSet);
             kept.add(both ? BOTH : gardens.iterator().next());
             house.replaceFeatures(kept);
         }
@@ -278,17 +284,12 @@ public final class RouteHouse {
             drawn[z] = minimap == null ? null : minimap.toBufferedImage();
         }
         keepLook(drawn, placed, dx, dy);
-        String text = seen.encode();
+        var text = seen.encode();
         if (text != null) {
             routes.configManager.setRSProfileConfiguration(GROUP, PLAN_KEY, text);
         }
         setPlan(seen);
         writeHouse(house.features());
-    }
-
-    static boolean garden(String thing) {
-        String feature = HouseTracker.feature(thing);
-        return feature != null && Arrays.asList(GARDENS).contains(feature);
     }
 
     /** A door counts as open (orientation 1 west, 2 north, 4 east, 8 south): its wall's bit becomes a door's. */
@@ -327,11 +328,11 @@ public final class RouteHouse {
     /** Which house a house portal leads to, as the player chose it there. */
     @Subscribe
     public void onMenuOptionClicked(MenuOptionClicked event) {
-        Widget widget = event.getWidget();
-        String what = (event.getMenuOption() + " " + Text.removeTags(event.getMenuTarget()) + " " + (widget == null
+        var widget = event.getWidget();
+        var what = (event.getMenuOption() + " " + Text.removeTags(event.getMenuTarget()) + " " + (widget == null
             || widget.getText() == null ? "" : Text.removeTags(widget.getText()))).toLowerCase(Locale.ROOT);
         // Also a tablet, the spell or a cape into it (not their Outside): at a portal that would look like a friend's.
-        for (String chose : RouteFiles.tables().rules("house menu rules", what, false)) {
+        for (var chose : RouteFiles.tables().rules("house menu rules", what, false)) {
             house.chose(chose.equals("own"));
         }
     }
@@ -360,8 +361,7 @@ public final class RouteHouse {
      * picture's white lines (else its floor is painted); null when none fits. Black (no ground) becomes clear.
      */
     static BufferedImage sceneOf(BufferedImage all, byte[] floor, int dx, int dy) {
-        BufferedImage best = null;
-        int most = 0;
+        int bestMargin = -1, most = 0;
         for (int margin = 0; margin + LOOK <= min(all.getWidth(), all.getHeight()); margin += 32) {
             int painted = 0;
             for (int i = 0; i < floor.length; i++) {
@@ -374,18 +374,21 @@ public final class RouteHouse {
                 painted += in && (floor[i] & 4) != 0 && white(all.getRGB(margin + x + 3, margin + y + 1)) ? 16 : 0;
             }
             if (painted > most) {
-                // A copy: the rest of the picture (four times its size) is not kept with it.
                 most = painted;
-                int[] pixels = new int[LOOK * LOOK];
-                for (int i = 0; i < pixels.length; i++) {
-                    int x = i % LOOK + dx * 4, y = i / LOOK - dy * 4;
-                    int rgb = x < 0 || y < 0 || x >= LOOK || y >= LOOK ? 0 : all.getRGB(margin + x, margin + y);
-                    pixels[i] = (rgb & 0xffffff) == 0 ? 0 : rgb;
-                }
-                best = new BufferedImage(LOOK, LOOK, BufferedImage.TYPE_INT_ARGB);
-                best.setRGB(0, 0, LOOK, LOOK, pixels, 0, LOOK);
+                bestMargin = margin;
             }
         }
+        if (bestMargin < 0) {
+            return null;
+        }
+        int[] pixels = new int[LOOK * LOOK];
+        for (int i = 0; i < pixels.length; i++) {
+            int x = i % LOOK + dx * 4, y = i / LOOK - dy * 4;
+            int rgb = x < 0 || y < 0 || x >= LOOK || y >= LOOK ? 0 : all.getRGB(bestMargin + x, bestMargin + y);
+            pixels[i] = (rgb & 0xffffff) == 0 ? 0 : rgb;
+        }
+        var best = new BufferedImage(LOOK, LOOK, BufferedImage.TYPE_INT_ARGB);
+        best.setRGB(0, 0, LOOK, LOOK, pixels, 0, LOOK);
         return best;
     }
 
@@ -402,7 +405,7 @@ public final class RouteHouse {
         var pending = new BufferedImage[4];
         houseLook.set(pending);
         var file = lookFile(houseOf);
-        Executor io = houseIo;
+        var io = houseIo;
         Runnable fit = () -> {
             var look = new BufferedImage[4];
             for (int z = 0; z < 4; z++) {
@@ -424,14 +427,14 @@ public final class RouteHouse {
 
     static void write(BufferedImage[] look, Filepath file) {
         if (file != null) {
-            BufferedImage all = new BufferedImage(LOOK, LOOK * 4, BufferedImage.TYPE_INT_ARGB);
+            var all = new BufferedImage(LOOK, LOOK * 4, BufferedImage.TYPE_INT_ARGB);
             var g = all.createGraphics();
             for (int z = 0; z < 4; z++) {
                 g.drawImage(look[z], 0, z * LOOK, null);
             }
             g.dispose();
             // In memory: ImageIO would cache through a temporary file of its own.
-            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+            var bytes = new ByteArrayOutputStream();
             try {
                 try (ImageOutputStream out = new MemoryCacheImageOutputStream(bytes)) {
                     ImageIO.write(all, "png", out);
@@ -494,14 +497,14 @@ public final class RouteHouse {
         houseOf = routes.client.getAccountHash();
         routes.loadBank();
         routes.planted.load(routes.configManager.getRSProfileConfiguration(GROUP, Planted.KEY));
-        String saved = routes.configManager.getRSProfileConfiguration(GROUP, HOUSE_KEY);
+        var saved = routes.configManager.getRSProfileConfiguration(GROUP, HOUSE_KEY);
         var features = new LinkedHashSet<String>(Arrays.asList(saved == null ? new String[0] : saved.split(",")));
         features.remove("");
         house.reset();
         house.restore(features);
         readLook(houseOf);
         writeHouse(house.features());
-        String text = routes.configManager.getRSProfileConfiguration(GROUP, PLAN_KEY);
+        var text = routes.configManager.getRSProfileConfiguration(GROUP, PLAN_KEY);
         setPlan(text == null ? null : decode(text));
     }
 
@@ -528,7 +531,7 @@ public final class RouteHouse {
             return;
         }
         // One picture a floor, the game's minimap of it: not thousands of shapes a frame.
-        BufferedImage look = houseLook.get()[max(0, min(3, p.plane()))];
+        var look = houseLook.get()[max(0, min(3, p.plane()))];
         // At the surface map's edge, where the map draws the house.
         int left = (int) round(p.screenX(DRAWN_X)), top = (int) round(p.screenY(DRAWN_Y + SIZE));
         int width = (int) round(p.screenX(DRAWN_X + SIZE)) - left, height = (int) round(p.screenY(DRAWN_Y)) - top;
@@ -540,7 +543,7 @@ public final class RouteHouse {
         g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR);
         g.drawImage(look, left, top, width, height, null);
         seen.things.forEach((node, name) -> {
-            String label = name.split(":")[0];
+            var label = name.split(":")[0];
             float cx = (float) RouteText.x(p, node), y = (float) RouteText.y(p, node);
             if (Tiles.z(node) == p.plane()) {
                 MapView.upright(g, cx, y, () -> TextSprites.shadowed(g, label,
@@ -551,7 +554,7 @@ public final class RouteHouse {
 
     /** "Your house" for this account: what it has for routes, set here, and its plan. Swing thread. */
     JComponent housePanel(int width) {
-        JPanel panel = bordered();
+        var panel = bordered();
         panel.add(label("Your house", width, Font.BOLD, Color.WHITE));
         var seen = plan;
         var now = houseFeatures;
@@ -559,37 +562,32 @@ public final class RouteHouse {
             panel.add(label(t("houseLogIn"), width, NOTE));
             return panel;
         }
-        Color gray = ColorScheme.LIGHT_GRAY_COLOR;
+        var gray = ColorScheme.LIGHT_GRAY_COLOR;
         panel.add(label(t(seen == null ? "houseUnseen" : "houseSeen"), width, gray));
         var box = new JComboBox<String>(t("houseBoxes").split("\\|"));
-        box.setSelectedIndex(Arrays.asList(BOXES).indexOf(HouseSettings.box(now)));
+        box.setSelectedIndex(Arrays.asList(BOXES).indexOf(box(now)));
         String[] amulets = t("houseAmulets").split("\\|");
         var mounted = IntStream.range(0, amulets.length).mapToObj(i -> new JCheckBox(amulets[i],
             now.contains(MOUNTED[i]))).toArray(JCheckBox[]::new);
-        // A superior garden has one of these.
         var garden = new JComboBox<String>(t("houseGardens").split("\\|"));
-        garden.setSelectedIndex(HouseSettings.garden(now));
+        garden.setSelectedIndex(garden(now));
         var obelisk = new JCheckBox(t("houseObelisk"), now.contains("obelisk"));
         obelisk.setToolTipText(t("houseObeliskTip"));
-        JTextField portals = new JTextField(HouseSettings.places(now, PORTAL));
-        JTextField nexus = new JTextField(HouseSettings.places(now, NEXUS));
+        JTextField portals = new JTextField(places(now, PORTAL)), nexus = new JTextField(places(now, NEXUS));
         long account = houseOf;
-        ActionListener save = e -> {
-            var amulet = IntStream.range(0, amulets.length).filter(i -> mounted[i].isSelected())
-                .mapToObj(i -> MOUNTED[i]).collect(Collectors.toSet());
-            editHouse(account, HouseSettings.features(BOXES[box.getSelectedIndex()], amulet,
-                garden.getSelectedIndex(), obelisk.isSelected(), portals.getText(), nexus.getText()));
-        };
+        ActionListener save = e -> editHouse(account, features(BOXES[box.getSelectedIndex()],
+            IntStream.range(0, amulets.length).filter(i -> mounted[i].isSelected()).mapToObj(i -> MOUNTED[i]).collect(Collectors.toSet()),
+            garden.getSelectedIndex(), obelisk.isSelected(), portals.getText(), nexus.getText()));
         box.addActionListener(save);
-        for (var amulet : mounted) {
-            amulet.addActionListener(save);
-        }
         garden.addActionListener(save);
         obelisk.addActionListener(save);
-        for (JTextField places : new JTextField[]{portals, nexus}) {
-            places.setToolTipText(t("housePlaces"));
-            BigWindow.typable(places);
-            places.addActionListener(save);
+        for (var a : mounted) {
+            a.addActionListener(save);
+        }
+        for (var p : new JTextField[]{portals, nexus}) {
+            p.setToolTipText(t("housePlaces"));
+            BigWindow.typable(p);
+            p.addActionListener(save);
         }
         var parts = new ArrayList<JComponent>(List.of(box));
         parts.addAll(List.of(mounted));
@@ -653,14 +651,22 @@ public final class RouteHouse {
         setPlan(null);
     }
 
+    boolean disconnected;
+
     @Subscribe
     public void onGameStateChanged(GameStateChanged event) {
-        if (event.getGameState() == GameState.LOGGED_IN && routes.client.getAccountHash() != houseOf) {
-            loadHouse();
-        } else if (event.getGameState() == GameState.LOADING) {
+        var gs = event.getGameState();
+        if (gs == GameState.CONNECTION_LOST) {
+            disconnected = true;
+        } else if (gs == GameState.LOADING && !disconnected) {
             house.reloaded();
-        } else if (event.getGameState() == GameState.LOGIN_SCREEN) {
-            forget();
+        } else if (gs == GameState.LOGGED_IN || gs == GameState.LOGIN_SCREEN) {
+            disconnected = false;
+            if (gs == GameState.LOGIN_SCREEN) {
+                forget();
+            } else if (routes.client.getAccountHash() != houseOf) {
+                loadHouse();
+            }
         }
     }
 }

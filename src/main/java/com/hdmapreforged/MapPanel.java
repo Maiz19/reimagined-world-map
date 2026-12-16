@@ -48,9 +48,9 @@ class MapPanel extends PluginPanel {
         setLayout(new BorderLayout());
         setBackground(DARK_GRAY_COLOR);
 
-        JPanel content = column();
+        var content = column();
         content.setBorder(createEmptyBorder(10, 10, 10, 10));
-        JPanel buttons = new JPanel(new GridLayout(1, 2, 6, 0));
+        var buttons = new JPanel(new GridLayout(1, 2, 6, 0));
         buttons.add(tip(button("Open map", openMap), t("t16")));
         buttons.add(tip(button("In a window", openWindow), t("mpWindow")));
         content.add(fitted(buttons));
@@ -62,7 +62,7 @@ class MapPanel extends PluginPanel {
         content.add(card(heading("Party"), friendsView));
 
         // Never wider than the sidebar: what does not fit wraps.
-        JPanel top = new Fitted(new BorderLayout(), 0);
+        var top = new Fitted(new BorderLayout(), 0);
         top.setBackground(DARK_GRAY_COLOR);
         top.add(content, BorderLayout.NORTH);
         add(MapScreen.scroll(top), BorderLayout.CENTER);
@@ -134,18 +134,17 @@ class MapPanel extends PluginPanel {
             refresh(toursHolder);
             return;
         }
-        List<Tour> saved = tours == null ? Collections.emptyList() : tours.tours();
+        var saved = tours == null ? List.<Tour>of() : tours.tours();
         String running = tours == null ? null : tours.runningTour();
         if (saved.isEmpty()) {
             toursHolder.add(text(t("t18")));
-            JButton make = tip(button("New route", () -> edit(new Tour(Tour.unique(saved, "My route"),
-                Collections.emptyList()))), t("t19"));
+            var make = tip(button("New route", () -> edit(new Tour(Tour.unique(saved, "My route"), List.of()))), t("t19"));
             make.setAlignmentX(LEFT_ALIGNMENT);
             toursHolder.add(make);
         }
-        for (Tour tour : saved) {
+        for (var tour : saved) {
             boolean runs = tour.name.equals(running);
-            String what = plural(tour.stops.size(), "stop");
+            var what = plural(tour.stops.size(), "stop");
             toursHolder.add(entry(tour.name, runs ? "Running, " + what : what, runs ? new Color(120, 220, 140) : null,
                 t("t20"), () -> edit(tour)));
         }
@@ -201,9 +200,11 @@ class MapPanel extends PluginPanel {
                 }
 
                 public void mouseReleased(MouseEvent e) {
-                    var at = area(e.getPoint());
-                    if (at != null) {
-                        at.action.run();
+                    if (SwingUtilities.isLeftMouseButton(e)) {
+                        var at = area(e.getPoint());
+                        if (at != null) {
+                            at.action.run();
+                        }
                     }
                 }
             };
@@ -244,22 +245,22 @@ class MapPanel extends PluginPanel {
 
     /** A name over a smaller line; with {@code action}, clickable. */
     static JComponent entry(String title, String under, Color dot, String tip, Runnable action) {
-        JPanel line = new JPanel(new BorderLayout(6, 0));
+        var line = new JPanel(new BorderLayout(6, 0));
         line.setBackground(DARK_GRAY_COLOR);
         line.setBorder(createEmptyBorder(5, 6, 5, 6));
         line.setAlignmentX(LEFT_ALIGNMENT);
         if (dot != null) {
-            JLabel mark = new JLabel("\u25CF");
+            var mark = new JLabel("\u25CF");
             mark.setForeground(dot);
             line.add(mark, BorderLayout.WEST);
         }
-        JPanel texts = new JPanel(new GridLayout(2, 1));
+        var texts = new JPanel(new GridLayout(2, 1));
         texts.setOpaque(false);
-        JLabel name = InfoCard.plain(title);
+        var name = InfoCard.plain(title);
         name.setForeground(action != null ? Color.WHITE : LIGHT_GRAY_COLOR);
         name.setFont(FontManager.getRunescapeBoldFont());
         texts.add(name);
-        JLabel small = InfoCard.plain(under);
+        var small = InfoCard.plain(under);
         small.setForeground(LIGHT_GRAY_COLOR);
         small.setFont(FontManager.getRunescapeSmallFont());
         texts.add(small);
@@ -280,7 +281,7 @@ class MapPanel extends PluginPanel {
     }
 
     static JComponent card(JComponent heading, JComponent body) {
-        JPanel card = column();
+        var card = column();
         card.setOpaque(true);
         card.setBackground(DARKER_GRAY_COLOR);
         card.setBorder(createEmptyBorder(8, 8, 8, 8));
@@ -297,7 +298,7 @@ class MapPanel extends PluginPanel {
     }
 
     static JLabel heading(String text) {
-        JLabel label = new JLabel(text);
+        var label = new JLabel(text);
         label.setForeground(Color.WHITE);
         label.setFont(FontManager.getRunescapeBoldFont().deriveFont(Font.BOLD));
         label.setBorder(createEmptyBorder(0, 0, 6, 0));

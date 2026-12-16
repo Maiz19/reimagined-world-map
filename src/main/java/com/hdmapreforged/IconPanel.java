@@ -3,6 +3,7 @@ package com.hdmapreforged;
 import java.awt.*;
 import java.awt.image.*;
 import java.util.*;
+import java.util.List;
 import java.util.function.*;
 import javax.swing.*;
 import lombok.*;
@@ -23,7 +24,7 @@ class IconPanel {
     void setData(MapData data) {
         kinds.clear();
         for (var poi : Poi.flatten(data.pois)) {
-            for (var member : data.hidden.contains(poi) ? Collections.<Poi>emptyList() : poi.members()) {
+            for (var member : data.hidden.contains(poi) ? List.<Poi>of() : poi.members()) {
                 add(member.type.layer, member.toggle(), () -> {
                     var picture = PoiIcons.picture(member.picture);
                     return picture != null ? picture : PoiIcons.image(member.type, null, false, 15);
@@ -74,42 +75,35 @@ class IconPanel {
                 changed.run();
             }, 12);
             var all = check(group.title + " (" + named.size() + ")", "Every kind below on or off",
-                named.keySet().stream().noneMatch(off::contains), on -> {
-                    // As saved now: the other map's panel may have changed it meanwhile.
-                    var now = off();
-                    now.removeAll(named.keySet());
-                    if (!on) {
-                        now.addAll(named.keySet());
-                    }
-                    save(now);
-                });
+                named.keySet().stream().noneMatch(off::contains), on -> toggle(named.keySet(), on));
             SearchResults.bold(all);
             SearchResults.add(panel, 6, TourPanel.row(fold, all));
             (unfolded ? named : Map.<String, Supplier<BufferedImage>>of()).forEach((name, picture) -> {
                 var image = picture.get();
                 boolean wide = image.getWidth() >= image.getHeight();
                 // Within 15 by 15 with its shape kept, as the map draws it (PoiIcons.paintPicture).
-                var icon = new JLabel(new ImageIcon(image.getWidth() > 17
+                var icon = new JLabel(new ImageIcon(Math.max(image.getWidth(), image.getHeight()) > 17
                     ? image.getScaledInstance(wide ? 15 : -1, wide ? -1 : 15, Image.SCALE_SMOOTH) : image));
                 icon.setBorder(BorderFactory.createEmptyBorder(0, 16, 0, 0));
-                panel.add(TourPanel.row(icon, check(name, null, !off.contains(name), on -> {
-                    var now = off();
-                    if (on) {
-                        now.remove(name);
-                    } else {
-                        now.add(name);
-                    }
-                    save(now);
-                })));
+                panel.add(TourPanel.row(icon, check(name, null, !off.contains(name), on -> toggle(Collections.singleton(name), on))));
             });
         });
         return panel;
     }
 
+    void toggle(Collection<String> names, boolean on) {
+        var now = off();
+        if (on) {
+            now.removeAll(names);
+        } else {
+            now.addAll(names);
+        }
+        save(now);
+    }
+
     /** {@code text} may be a kind's name from places.json: never rendered as HTML. */
     static JCheckBox check(String text, String tip, boolean on, Consumer<Boolean> action) {
-        var box = new JCheckBox((String) null, on);
-        box.putClientProperty("html.disable", Boolean.TRUE);
+        var box = SearchResults.noHtml(new JCheckBox((String) null, on));
         box.setText(text);
         box.setOpaque(false);
         box.setFocusable(false);

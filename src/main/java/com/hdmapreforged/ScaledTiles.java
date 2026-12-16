@@ -87,11 +87,11 @@ class ScaledTiles {
                 wanted.clear();
                 return true;
             }
-            Wanted want = wanted.get(i);
+            var want = wanted.get(i);
             pixels -= want.width * want.height;
-            Entry entry = new Entry(want.source, want.width, want.height, want.sx, want.sy, want.part);
+            var entry = new Entry(want.source, want.width, want.height, want.sx, want.sy, want.part);
             entry.frame = frame;
-            Entry old = cache.put(want.key, entry);
+            var old = cache.put(want.key, entry);
             bytes += entry.bytes() - (old == null ? 0 : old.bytes());
             trim();
         }
@@ -118,8 +118,8 @@ class ScaledTiles {
     void draw(Graphics2D g, TileCache.Key key, BufferedImage source, int sx, int sy, int part, int x, int y, int width,
         int height, boolean settled, boolean smooth) {
         var transform = g.getTransform();
-        double device = Math.abs(transform.getScaleX());
-        int dw = (int) Math.round(width * device), dh = (int) Math.round(height * device);
+        double deviceX = Math.abs(transform.getScaleX()), deviceY = Math.abs(transform.getScaleY());
+        int dw = (int) Math.round(width * deviceX), dh = (int) Math.round(height * deviceY);
         if (dw <= 0 || dh <= 0) {
             return;
         }
@@ -130,7 +130,7 @@ class ScaledTiles {
             g.drawImage(source, x, y, x + width, y + height, sx, sy, sx + part, sy + part, null);
             return;
         }
-        Entry entry = cache.get(key);
+        var entry = cache.get(key);
         var shown = entry == null || entry.source.get() != source ? null : entry.scaled.get();
         if (shown == null && entry != null) {
             // Dropped by the JVM, or of an older tile: no longer counted against the limit.
@@ -151,9 +151,9 @@ class ScaledTiles {
             return;
         }
         entry.frame = frame;
-        var copy = device == 1 ? g : (Graphics2D) g.create();
+        var copy = deviceX == 1 && deviceY == 1 ? g : (Graphics2D) g.create();
         int left = x, top = y;
-        if (device != 1) {
+        if (copy != g) {
             var place = new AffineTransform(transform);
             place.translate(x, y);
             place.scale(width / (double) dw, height / (double) dh);
@@ -179,7 +179,7 @@ class ScaledTiles {
      * x {@code height}: strips give the same pixels as one copy.
      */
     static BufferedImage scale(BufferedImage source, int width, int height, int top, int rows, int sx, int sy, int part) {
-        BufferedImage scaled = new BufferedImage(width, rows, source.getColorModel().hasAlpha()
+        var scaled = new BufferedImage(width, rows, source.getColorModel().hasAlpha()
             ? BufferedImage.TYPE_INT_ARGB_PRE : BufferedImage.TYPE_INT_RGB);
         var g = scaled.createGraphics();
         g.setRenderingHint(KEY_INTERPOLATION, VALUE_INTERPOLATION_BILINEAR);
@@ -192,7 +192,7 @@ class ScaledTiles {
     void trim() {
         var it = cache.values().iterator();
         while ((cache.size() > limit || bytes > MAX_BYTES) && it.hasNext()) {
-            Entry eldest = it.next();
+            var eldest = it.next();
             if (eldest.frame == frame) {
                 return;
             }

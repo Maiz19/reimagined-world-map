@@ -95,7 +95,7 @@ final class CollisionMap {
         if (at < 0) {
             return;
         }
-        String action = parts[2].isEmpty() ? parts[2] : Character.toUpperCase(parts[2].charAt(0)) + parts[2].substring(1);
+        var action = parts[2].isEmpty() ? parts[2] : Character.toUpperCase(parts[2].charAt(0)) + parts[2].substring(1);
         obstacles.put(at, new Route.Obstacle(at, action + " " + parts[1] + " (bring " + parts[3] + ")", parts[3]));
     }
 
@@ -191,11 +191,15 @@ final class CollisionMap {
                         || avoid != null && avoid.test(Tiles.pack(x + dx, y + dy, z))) {
                         continue;
                     }
+                    int packed = Tiles.pack(x + dx, y + dy, z);
+                    if (scanned) {
+                        return packed;
+                    }
                     double away = (x + dx - awayX) * (double) (x + dx - awayX) + (y + dy - awayY) * (double) (y + dy - awayY);
-                    double d = scanned ? 0 : (dx * dx + dy * dy) * 1e6 - away;
+                    double d = (dx * dx + dy * dy) * 1e6 - away;
                     if (d < bestDistance) {
                         bestDistance = d;
-                        best = Tiles.pack(x + dx, y + dy, z);
+                        best = packed;
                     }
                 }
             }

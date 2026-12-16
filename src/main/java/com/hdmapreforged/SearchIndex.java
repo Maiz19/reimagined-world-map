@@ -72,12 +72,12 @@ class SearchIndex {
     List<Hit> find(String query, int limit, Predicate<Hit> allowed) {
         var typed = words(query);
         if (typed.length == 0) {
-            return Collections.emptyList();
+            return List.of();
         }
-        String whole = String.join(" ", typed);
+        var whole = String.join(" ", typed);
         var scores = new HashMap<Hit, Double>();
         var found = new ArrayList<Hit>();
-        for (Hit hit : hits) {
+        for (var hit : hits) {
             double score = score(hit, typed, whole);
             if (!Double.isNaN(score) && allowed.test(hit)) {
                 scores.put(hit, score);
@@ -88,7 +88,7 @@ class SearchIndex {
         found.sort(Comparator.comparingDouble(scores::get));
         var best = new ArrayList<Hit>();
         var labels = new HashSet<String>();
-        for (Hit hit : found) {
+        for (var hit : found) {
             if (labels.add(hit.type == Type.MAP ? hit.label : hit.label.toLowerCase(Locale.ROOT)) && best.size() < limit) {
                 best.add(hit);
             }
@@ -103,7 +103,7 @@ class SearchIndex {
     static double score(Hit hit, String[] typed, String whole) {
         double score = 0;
         boolean ownWord = false, placeWord = false;
-        for (String word : typed) {
+        for (var word : typed) {
             int own = best(word, hit.words), place = best(word, hit.placeWords);
             if (own < 0 && place < 0) {
                 return Double.NaN;
@@ -119,7 +119,7 @@ class SearchIndex {
         if (!ownWord || hit.type == Type.KIND_PLACE && !placeWord) {
             return Double.NaN;
         }
-        String name = hit.joined;
+        var name = hit.joined;
         // A kind named as typed ("bank": Banks, nearest first) before a place of that name.
         if (hit.type == Type.KIND && (name.equals(whole) || name.equals(whole + "s"))) {
             score -= 5;
@@ -135,7 +135,7 @@ class SearchIndex {
     /** 0 same word, 1 start of one, 2 inside one (3+ letters), 3 one letter off (5+ letters), -1 none. */
     static int best(String typed, String[] words) {
         int best = -1;
-        for (String word : words) {
+        for (var word : words) {
             int fit = word.equals(typed) ? 0 : word.startsWith(typed) ? 1 : typed.length() >= 3 && word.contains(typed) ? 2
                 : typed.length() >= 5 && nearlyStarts(word, typed) ? 3 : -1;
             if (fit >= 0 && (best < 0 || fit < best)) {
@@ -175,7 +175,7 @@ class SearchIndex {
 
     /** Lower-case words without punctuation: "Phosani's Nightmare" is "phosanis nightmare". */
     static String[] words(String text) {
-        String clean = NOT_WORD.matcher(text.toLowerCase(Locale.ROOT).replace("'", "")).replaceAll(" ").trim();
+        var clean = NOT_WORD.matcher(text.toLowerCase(Locale.ROOT).replace("'", "")).replaceAll(" ").trim();
         return clean.isEmpty() ? new String[0] : clean.split(" ");
     }
 }

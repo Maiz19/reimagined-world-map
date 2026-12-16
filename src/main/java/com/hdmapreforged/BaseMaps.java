@@ -21,7 +21,7 @@ class BaseMaps {
         // Surface first, then the combined map, then alphabetical.
         list.sort(Comparator.comparingInt((BaseMap m) -> m.id == SURFACE ? 0 : m.id == FULL ? 1 : 2)
             .thenComparing(m -> m.name, String.CASE_INSENSITIVE_ORDER));
-        sorted = Collections.unmodifiableList(list);
+        sorted = List.copyOf(list);
         for (var map : list) {
             byId.put(map.id, map);
             map.maps = this;
@@ -59,7 +59,7 @@ class BaseMaps {
 
     BaseMap surface() {
         var surface = byId.get(SURFACE);
-        return surface != null ? surface : sorted.get(0);
+        return surface != null ? surface : sorted.isEmpty() ? null : sorted.get(0);
     }
 
     /** One of the maps drawing the point's region (maps may share one), or the map {@link #find} gives. */

@@ -1,6 +1,8 @@
 package com.hdmapreforged;
 
 import static com.hdmapreforged.Route.Outcome.*;
+import static com.hdmapreforged.Route.Step.Kind.*;
+import static com.hdmapreforged.Tiles.*;
 
 import java.util.*;
 import java.util.function.*;
@@ -41,17 +43,18 @@ final class BankDetour {
      * without the bank gives up at {@code costLimit}, as {@link Pathfinder#find(RouteRequest, BooleanSupplier, int)}.
      */
     static Route find(Pathfinder pathfinder, RouteRequest request, BooleanSupplier cancelled, int costLimit) {
-        Route plain = pathfinder.find(request, cancelled, costLimit);
+        var plain = pathfinder.find(request, cancelled, costLimit);
         var detour = request.bank;
         if (detour == null || plain.outcome == CANCELLED || cancelled.getAsBoolean()) {
             return plain;
         }
         // Notably quicker or nothing: no search of the detour goes past what would still beat the plain way (nor the
         // caller's limit), so it costs little where it cannot win.
-        long limit = Math.min(costLimit, plain.outcome == FOUND ? (long) plain.cost - detour.saves - WITHDRAW
-            : Integer.MAX_VALUE);
+        long limit = Math.min((long) costLimit - WITHDRAW,
+            plain.outcome == FOUND ? (long) plain.cost - detour.saves - WITHDRAW : Integer.MAX_VALUE);
         Route banked = limit < 0 ? null : detour.route(pathfinder, request, cancelled, (int) limit);
-        boolean better = banked != null && (plain.outcome != FOUND || banked.cost + detour.saves <= plain.cost);
+        boolean better = banked != null && !(banked.viaWild && !plain.viaWild)
+            && (plain.outcome != FOUND || banked.cost + detour.saves <= plain.cost);
         return better && !cancelled.getAsBoolean() ? banked : plain;
     }
 
@@ -62,9 +65,9 @@ final class BankDetour {
     Route route(Pathfinder pathfinder, RouteRequest request, BooleanSupplier cancelled, int limit) {
         Route toBank = null;
         int[] stands = null;
-        for (int bank : quickest(request)) {
+        for (int bank : quickest(request, Arrays.stream(banks).mapToInt(b -> b[0]).toArray(), TRIED)) {
             // A bank that cannot beat the nearest so far is given up on early.
-            Route way = pathfinder.find(request.between(request.start, banks[bank][0]), cancelled,
+            var way = pathfinder.find(request.between(request.start, banks[bank][0]), cancelled,
                 toBank == null ? limit : Math.min(limit, toBank.cost));
             if (way.outcome == FOUND && (toBank == null || way.cost < toBank.cost)) {
                 toBank = way;
@@ -74,15 +77,15 @@ final class BankDetour {
         if (toBank == null || cancelled.getAsBoolean()) {
             return null;
         }
-        int nearer = stand(pathfinder.map, (x, y, z, dx, dy) -> pathfinder.closed(Tiles.pack(x, y, z), dx, dy), stands,
+        int nearer = stand(pathfinder.map, (x, y, z, dx, dy) -> pathfinder.closed(pack(x, y, z), dx, dy), stands,
             entry(toBank, stands[0]));
         if (nearer != stands[0]) {
             // Another booth or side of the same bank, where the game walks from where the way comes in.
-            Route way = pathfinder.find(request.between(request.start, nearer), cancelled, limit);
+            var way = pathfinder.find(request.between(request.start, nearer), cancelled, limit);
             toBank = way.outcome == FOUND ? way : toBank;
         }
         int at = toBank.end >= 0 ? toBank.end : toBank.target;
-        Route on = pathfinder.find(withBank.between(at, request.target), cancelled, limit - toBank.cost);
+        var on = pathfinder.find(withBank.between(at, request.target), cancelled, limit - toBank.cost);
         if (on.outcome != FOUND) {
             return null;
         }
@@ -110,13 +113,12 @@ final class BankDetour {
         // The last teleport or transport on the way names what is taken at the bank (not a staircase or cave).
         for (int i = steps.size() - 1; i >= 0; i--) {
             var s = steps.get(i);
-            if (s.name != null && EnumSet.of(Route.Step.Kind.TELEPORT, Route.Step.Kind.TRANSPORT, Route.Step.Kind.SHIP,
-                Route.Step.Kind.HOUSE).contains(s.kind)) {
+            if (s.name != null && EnumSet.of(TELEPORT, TRANSPORT, SHIP, HOUSE).contains(s.kind)) {
                 steps.set(i, s.withSaid(s.said.withTaken(taken)));
                 break;
             }
         }
-        steps.add(new Route.Step(Route.Step.Kind.BANK, new int[]{at, at}, "Bank: " + String.join(", ", taken), null,
+        steps.add(new Route.Step(BANK, new int[]{at, at}, "Bank: " + String.join(", ", taken), null,
             WITHDRAW, new int[0], List.of(), null, Route.Said.NONE.withTaken(taken)));
         for (var s : on.steps) {
             // What the steps name from the bank: the pouch's runes as the pouch, as the bank step does.
@@ -135,7 +137,7 @@ final class BankDetour {
             if (name == null) {
                 return;
             }
-            String lower = name.toLowerCase(Locale.ROOT);
+            var lower = name.toLowerCase(Locale.ROOT);
             held.merge(lower, n, Long::sum);
             for (var c : RouteFiles.tables().combined) {
                 if (lower.equals(c[0] + " rune")) {
@@ -145,7 +147,7 @@ final class BankDetour {
             }
         });
         var taken = new LinkedHashSet<String>();
-        for (String t : take) {
+        for (var t : take) {
             var m = AMOUNT.matcher(t);
             taken.add(m.matches() && enough(m, held) ? "Rune pouch" : t);
         }
@@ -170,8 +172,8 @@ final class BankDetour {
     /** Where {@code way} first comes within {@link #ENTRY} tiles of {@code stand} on its floor; else its end. */
     static int entry(Route way, int stand) {
         for (var step : way.steps) {
-            for (int point : step.kind == Route.Step.Kind.WALK ? step.points : new int[0]) {
-                if (Tiles.near(point, stand, ENTRY)) {
+            for (int point : step.kind == WALK ? step.points : new int[0]) {
+                if (near(point, stand, ENTRY)) {
                     return point;
                 }
             }
@@ -189,14 +191,7 @@ final class BankDetour {
     }
 
     /** Half ticks a guess adds for leaving the house before a teleport cast outside it. */
-    static final int OUT_OF_HOUSE = 12;
-
-    /** Banks searched for the way to one: the quickest by {@link #guess}. */
-    static final int TRIED = 3;
-
-    int[] quickest(RouteRequest request) {
-        return quickest(request, Arrays.stream(banks).mapToInt(b -> b[0]).toArray(), TRIED);
-    }
+    static final int OUT_OF_HOUSE = 12, TRIED = 3;
 
     /**
      * The {@code n} of {@code places} (indices) quickest to reach by a guess (no search): from where the player stands
@@ -212,20 +207,20 @@ final class BankDetour {
         }
         // Ways into the house (from outside it) come before any way out of it: its time, then the walk in the plan.
         var in = new ArrayList<int[]>();
-        for (Edge e : request.startEdges) {
+        for (var e : request.startEdges) {
             from.add(new int[]{e.to, e.cost});
             if (start >= 0 && HousePlan.contains(e.to)) {
                 in.add(new int[]{e.to, e.cost});
             }
         }
-        for (Edge e : request.edges) {
+        for (var e : request.edges) {
             // Out of one's house: its portals, the box, the glory and the like; a teleport cast once out of it (a
             // minigame teleport by the house portal).
             if (e.from >= 0 && (e.kind == Edge.Kind.TELEPORT || HousePlan.contains(e.from)
                 && !HousePlan.contains(e.to))) {
                 int enter = start >= 0 && !HousePlan.contains(start) ? Integer.MAX_VALUE / 4 : 0;
                 for (int[] i : in) {
-                    enter = Math.min(enter, i[1] + Tiles.distance(i[0], e.from) * Pathfinder.RUN);
+                    enter = Math.min(enter, i[1] + distance(i[0], e.from) * Pathfinder.RUN);
                 }
                 from.add(new int[]{e.to, e.cost + (e.kind == Edge.Kind.TELEPORT ? OUT_OF_HOUSE : enter)});
             }
@@ -242,8 +237,8 @@ final class BankDetour {
     static int guess(List<int[]> from, int place) {
         int best = Integer.MAX_VALUE / 2;
         for (var f : from) {
-            if (f[0] >= 0 && Tiles.y(f[0]) / 6400 == Tiles.y(place) / 6400) {
-                best = Math.min(best, f[1] + Tiles.distance(f[0], place) * Pathfinder.RUN);
+            if (f[0] >= 0 && y(f[0]) / 6400 == y(place) / 6400) {
+                best = Math.min(best, f[1] + distance(f[0], place) * Pathfinder.RUN);
             }
         }
         return best;
@@ -254,12 +249,12 @@ final class BankDetour {
      * of a teleport ("Ring of dueling"), else "items for" what it is ("items for Fairy ring").
      */
     static String taken(Route.Step step) {
-        String name = step.name;
+        var name = step.name;
         int arrow = name.indexOf(" → ");
         name = arrow > 0 ? name.substring(0, arrow) : name;
         int colon = name.indexOf(": ");
-        String what = colon > 0 ? name.substring(0, colon) : name;
+        var what = colon > 0 ? name.substring(0, colon) : name;
         return step.category != null && step.category.endsWith("Spellbook") ? "runes"
-            : step.kind == Route.Step.Kind.TELEPORT || step.kind == Route.Step.Kind.HOUSE ? what : "items for " + what;
+            : step.kind == TELEPORT || step.kind == HOUSE ? what : "items for " + what;
     }
 }

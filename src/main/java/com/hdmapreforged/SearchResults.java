@@ -6,7 +6,6 @@ import static java.awt.Component.*;
 import static java.util.Locale.*;
 import static java.awt.BorderLayout.*;
 import static java.awt.RenderingHints.*;
-import static java.util.Collections.*;
 import static java.awt.Font.*;
 import static java.awt.Color.*;
 import static com.hdmapreforged.PoiIcons.*;
@@ -23,6 +22,8 @@ import java.util.List;
 import java.util.function.*;
 import java.util.stream.*;
 import javax.swing.*;
+import javax.swing.event.*;
+import javax.swing.text.*;
 import net.runelite.api.coords.*;
 import net.runelite.client.ui.*;
 import lombok.*;
@@ -52,12 +53,10 @@ class SearchResults implements MapView.Overlay, MapView.HitLayer {
         int picture = -1;
         /** The item it is about, for its picture and price; -1 for none. */
         int item = -1;
-        /** A monster's drops: its standard table's. */
-        List<Drop> drops = emptyList();
         /** All its page's drop tables, the standard one first. */
-        List<WorldData.Table> tables = emptyList();
+        List<WorldData.Table> tables = List.of();
         /** An item's droppers. */
-        List<ItemSources.Dropper> droppers = emptyList();
+        List<ItemSources.Dropper> droppers = List.of();
     }
 
     static final String SHOPS = "Shops";
@@ -87,18 +86,10 @@ class SearchResults implements MapView.Overlay, MapView.HitLayer {
     String shopSort;
     /** How a drops table is ordered within its parts ("page", "rarity", "value"); kept from one search to the next. */
     String dropSort = "page";
-    Prices prices = Prices.NONE;
+    ItemNames itemNames;
 
-    /** The Grand Exchange prices the game client knows ({@link ItemNames}). */
-    interface Prices {
-        Prices NONE = id -> -1;
-
-        /** -1 while not known. */
-        int price(int id);
-
-        /** Looks up what is not known yet, then runs {@code done} on the Swing thread. */
-        default void resolve(Collection<Integer> ids, Runnable done) {
-        }
+    int price(int id) {
+        return itemNames == null ? -1 : itemNames.price(id);
     }
 
     /** A result left by clicking through (a drop, a dropper), with the tab and drop table it showed. */
@@ -119,9 +110,9 @@ class SearchResults implements MapView.Overlay, MapView.HitLayer {
         filter.setToolTipText(t("dFilterTip"));
         BigWindow.typable(filter);
         // Escape empties it; once empty, the key is the window's (closing the map over the game).
-        HintField.bind(filter, KeyEvent.VK_ESCAPE, "empty", () -> filter.setText(""), () -> !filter.getText().isEmpty());
+        bind(filter, KeyEvent.VK_ESCAPE, "empty", () -> filter.setText(""), () -> !filter.getText().isEmpty());
         // Typed in the filter: the rows that match show from the top; nothing else is built again.
-        HintField.onEdit(filter, () -> {
+        onEdit(filter, () -> {
             filterRows();
             listed.scrollRectToVisible(new Rectangle(0, 0, 1, 1));
         });
@@ -140,9 +131,10 @@ class SearchResults implements MapView.Overlay, MapView.HitLayer {
     /** Shows the rows whose monster's name holds the words typed, each with the space above it, else that none does. */
     void filterRows() {
         var parts = listed.getComponents();
+        String[] words = filter.getText().toLowerCase(ROOT).trim().split("\\s+");
         boolean any = false;
         for (int i = 2; i < parts.length; i += 2) {
-            boolean shown = matches((String) ((JComponent) parts[i]).getClientProperty(NAMED), filter.getText());
+            boolean shown = matches((String) ((JComponent) parts[i]).getClientProperty(NAMED), words);
             parts[i - 1].setVisible(shown);
             parts[i].setVisible(shown);
             any |= shown;
@@ -154,8 +146,12 @@ class SearchResults implements MapView.Overlay, MapView.HitLayer {
 
     /** Whether {@code name} holds every word typed, in any letters and order: "gi fire" finds "Fire giant". Pure. */
     static boolean matches(String name, String typed) {
-        String lower = name.toLowerCase(ROOT);
-        return Arrays.stream(typed.toLowerCase(ROOT).trim().split("\\s+")).allMatch(lower::contains);
+        return matches(name, typed.toLowerCase(ROOT).trim().split("\\s+"));
+    }
+
+    static boolean matches(String name, String[] words) {
+        var lower = name.toLowerCase(ROOT);
+        return Arrays.stream(words).allMatch(lower::contains);
     }
 
     /**
@@ -172,7 +168,6 @@ class SearchResults implements MapView.Overlay, MapView.HitLayer {
 
     Consumer<Tour.Stop> stopAdder;
     NpcImages npcPictures = new NpcImages((id, done) -> done.accept(null));
-    BiConsumer<Integer, JLabel> itemPictures = (id, label) -> { };
 
     Consumer<List<WorldPoint>> fastest;
 
@@ -215,10 +210,9 @@ class SearchResults implements MapView.Overlay, MapView.HitLayer {
 
     /** A monster's places by name (the map server's), nearest first, each with how many stand there at once. Pure. */
     static Result monsterResult(Spawns found, WorldPoint player) {
-        Result shown = new Result(found.page, found.page, t("srIn", places(found.groups.size()), player != null ? ", nearest first" : ""),
+        var shown = new Result(found.page, found.page, t("srIn", places(found.groups.size()), player != null ? ", nearest first" : ""),
             nearestFirst(found.groups, player), null);
         shown.picture = found.npc;
-        shown.drops = found.tables.isEmpty() ? emptyList() : found.tables.get(0).drops;
         shown.tables = found.tables;
         return shown;
     }
@@ -230,7 +224,7 @@ class SearchResults implements MapView.Overlay, MapView.HitLayer {
 
     /** A kind's places as places.json groups them, nearest first. */
     void showKind(KindIndex.Kind kind) {
-        Result shown = new Result(kind.label, kind.page, t("srKind", places(kind.groups.size()), view.near() != null ? ", nearest first" : ""),
+        var shown = new Result(kind.label, kind.page, t("srKind", places(kind.groups.size()), view.near() != null ? ", nearest first" : ""),
             nearestFirst(kind.groups, view.near()), kind.type == null ? t("t3") : null);
         shown.kind = kind.label;
         answer(shown, null, kind.label, 0);
@@ -243,13 +237,13 @@ class SearchResults implements MapView.Overlay, MapView.HitLayer {
     static Result itemResult(ItemSources found, WorldPoint player) {
         var shops = new ArrayList<Group>();
         for (var store : found.stores) {
-            var shop = new Group(store.shop, store.location, singletonList(store.point), SHOPS, ItemSources.stockText(store.stock), SHOP);
+            var shop = new Group(store.shop, store.location, List.of(store.point), SHOPS, ItemSources.stockText(store.stock), SHOP);
             shop.stock = store.stock;
             shops.add(shop);
         }
         var grounds = new ArrayList<Group>();
         for (var ground : found.grounds) {
-            var group = new Group(found.page, ground.location, singletonList(ground.point), GROUND, ground.count + " here", GROUND_COLOR);
+            var group = new Group(found.page, ground.location, List.of(ground.point), GROUND, ground.count + " here", GROUND_COLOR);
             group.seen = ground.count;
             grounds.add(group);
         }
@@ -263,11 +257,12 @@ class SearchResults implements MapView.Overlay, MapView.HitLayer {
         if (!found.droppers.isEmpty()) {
             parts.add("dropped by " + plural(found.droppers.size(), "monster"));
         }
-        String summary = Character.toUpperCase(parts.get(0).charAt(0)) + String.join(", ", parts).substring(1)
+        var summary = parts.isEmpty() ? "" : Character.toUpperCase(parts.get(0).charAt(0))
+            + String.join(", ", parts).substring(1)
             + (shops.isEmpty() && grounds.isEmpty() ? "." : t("srMarked", player != null ? ", nearest first" : ""));
         var groups = new ArrayList<>(nearestFirst(shops, player));
         groups.addAll(nearestFirst(grounds, player));
-        Result shown = new Result(found.page, found.page, summary, groups, null);
+        var shown = new Result(found.page, found.page, summary, groups, null);
         shown.item = found.item;
         shown.droppers = new ArrayList<>(found.droppers);
         shown.droppers.sort(comparingDouble((ItemSources.Dropper d) -> -d.chance).thenComparing(d -> d.name));
@@ -307,7 +302,10 @@ class SearchResults implements MapView.Overlay, MapView.HitLayer {
 
     /** Shows a result on {@code tab} (null: its first) and, for a monster, on its drop table {@code table}. */
     void show(Result found, String tab, int table) {
-        filter.setText("");
+        listed = column();
+        if (!filter.getText().isEmpty()) {
+            filter.setText("");
+        }
         resetFound();
         foundPois.clear();
         result = found;
@@ -321,11 +319,10 @@ class SearchResults implements MapView.Overlay, MapView.HitLayer {
         if (found.item >= 0) {
             ids.add(found.item);
         }
-        found.drops.forEach(drop -> ids.add(drop.item));
         found.tables.forEach(t -> t.drops.forEach(drop -> ids.add(drop.item)));
-        if (!ids.isEmpty()) {
-            prices.resolve(ids, () -> {
-                if (result == found) {
+        if (!ids.isEmpty() && itemNames != null) {
+            itemNames.resolve(ids, () -> {
+                if (result == found && (found.item >= 0 || "drops".equals(this.tab))) {
                     keepFocus(filter, () -> card.update(this::section));
                 }
             });
@@ -357,6 +354,7 @@ class SearchResults implements MapView.Overlay, MapView.HitLayer {
         centers.clear();
         groupBounds.clear();
         groupMaps.clear();
+        groupFirst.clear();
     }
 
     /** Whether no map draws this place: going there would show only black. */
@@ -386,7 +384,7 @@ class SearchResults implements MapView.Overlay, MapView.HitLayer {
             && poi.location.distanceTo(c) <= WorldData.SHOP_RADIUS)
             .min(comparingInt(poi -> poi.location.distanceTo2D(c))).orElseGet(() -> foundPois.computeIfAbsent(group, g -> {
             String title = result == null ? g.name : result.title, name = placeName(g, title), note = dotted(g.note);
-            String page = shop ? g.name : result != null && result.page != null ? result.page : g.name;
+            var page = shop ? g.name : result != null && result.page != null ? result.page : g.name;
             return new Poi(shop ? PoiType.SHOP : PoiType.FOUND, name.equals(title) || shop ? name : title + ": " + name,
                 c, map, null, Needs.NONE, page, null, note.isEmpty() ? null : note);
         }));
@@ -397,19 +395,18 @@ class SearchResults implements MapView.Overlay, MapView.HitLayer {
 
     /** A place's arrows on the map: clicked, the place is selected, and the map shows the way there. */
     public Poi hit(Point point, MapView projection) {
-        Result shown = result;
+        var shown = result;
         var viewMap = projection.map();
         if (shown == null || viewMap == null) {
             return null;
         }
         double r = arrowRadius(projection.zoom());
         for (var group : shown.groups) {
-            var map = mapOf(group);
+            var map = group.points.isEmpty() ? null : mapOf(group);
             if (map == null || viewMap.id != FULL && map != viewMap) {
                 continue;
             }
-            // Where paint() draws them: moved as the first point is, on the floor one stands on there.
-            var first = standing(group.points.get(0), view.ground());
+            var first = groupFirst.computeIfAbsent(group, grp -> standing(grp.points.get(0), view.ground()));
             var moved = projection.shown(first);
             for (var p : group.points) {
                 double x = projection.screenX(p.getX() + moved.getX() - first.getX() + 0.5);
@@ -433,8 +430,9 @@ class SearchResults implements MapView.Overlay, MapView.HitLayer {
         }
     }
 
-    /** Each place's map, worked out once per result and maps, not in every frame. */
+    /** Each place's map and standing first point, worked out once per result and maps, not in every frame. */
     final Map<Group, Optional<BaseMap>> groupMaps = new IdentityHashMap<>();
+    final Map<Group, WorldPoint> groupFirst = new IdentityHashMap<>();
     Map<WorldPoint, BaseMap> groupMapsFor;
     BaseMaps groupMapsFrom;
 
@@ -444,6 +442,7 @@ class SearchResults implements MapView.Overlay, MapView.HitLayer {
         var placeMaps = world.get().drawnBy(maps);
         if (groupMapsFor != placeMaps || groupMapsFrom != maps) {
             groupMaps.clear();
+            groupFirst.clear();
             groupMapsFor = placeMaps;
             groupMapsFrom = maps;
         }
@@ -532,9 +531,9 @@ class SearchResults implements MapView.Overlay, MapView.HitLayer {
 
     /** A result's panel: the header (title, summary, buttons, tabs, sort) kept in view, the list below it scrolling. */
     JComponent section(int width) {
-        JPanel header = column();
+        var header = column();
         if (!history.isEmpty()) {
-            Visit back = history.peekLast();
+            var back = history.peekLast();
             add(header, 0, link("← Back to " + back.result.title, () -> {
                 history.pollLast();
                 show(back.result, back.tab, back.table);
@@ -551,14 +550,16 @@ class SearchResults implements MapView.Overlay, MapView.HitLayer {
         if (result.picture >= 0) {
             header.add(pictureRow(pictureLabel(result.picture, NpcImages.LARGE), title));
         } else if (result.item >= 0) {
-            JLabel icon = pictureIcon(PICTURE);
-            itemPictures.accept(result.item, icon);
+            var icon = pictureIcon(PICTURE);
+            if (itemNames != null) {
+                itemNames.picture(result.item, icon);
+            }
             header.add(pictureRow(icon, title));
         } else {
             header.add(title);
         }
         header.add(grey(result.summary, width));
-        int price = result.item >= 0 ? prices.price(result.item) : -1;
+        int price = result.item >= 0 ? price(result.item) : -1;
         if (price >= 0) {
             header.add(grey("Grand Exchange " + gp(price), width));
         }
@@ -568,18 +569,11 @@ class SearchResults implements MapView.Overlay, MapView.HitLayer {
             return header;
         }
         String shown = tabs.stream().anyMatch(t -> t[0].equals(tab)) ? tab : tabs.get(0)[0];
-        var labels = new ArrayList<JComponent>();
-        for (var t : tabs) {
-            boolean active = t[0].equals(shown);
-            JLabel label = optionLabel(t[1], active);
-            label.setBorder(BorderFactory.createMatteBorder(0, 0, 2, 0, active ? WHITE : new Color(0, 0, 0, 0)));
-            labels.add(clickable(label, () -> {
-                tab = t[0];
-                refresh();
-            }, !active));
-        }
-        add(header, 8, wrapLabels(labels, 12, width));
-        JPanel body = column();
+        add(header, 8, optionsRow(tabs, shown, pick -> {
+            tab = pick;
+            refresh();
+        }, width, true));
+        var body = column();
         if (shown.equals("drops")) {
             dropsTab(header, body, width);
         } else if (shown.equals("droppers")) {
@@ -619,7 +613,12 @@ class SearchResults implements MapView.Overlay, MapView.HitLayer {
     }
 
     List<Drop> shownDrops() {
-        return result.tables.isEmpty() ? result.drops : result.tables.get(chosenTable()).drops;
+        return result.tables.isEmpty() ? List.of() : result.tables.get(chosenTable()).drops;
+    }
+
+    static JPanel itemRow(JLabel icon, String title, String subtitle, Runnable open, int width) {
+        int w = width - PICTURE - 8;
+        return clickableRow(pictureRow(icon, bold(link(title, open, w)), grey(subtitle, w)), open);
     }
 
     /** The Drops tab: the table chosen, its order, then the drops under the parts of the page. */
@@ -632,7 +631,7 @@ class SearchResults implements MapView.Overlay, MapView.HitLayer {
                 dropSort = sort;
                 refresh();
             }, width));
-        var drops = dropOrder(shownDrops(), dropSort, prices::price);
+        var drops = dropOrder(shownDrops(), dropSort, this::price);
         // 100%, the main table, the rare drop table, tertiary.
         String[][] parts = {{"a", "100%"}, {"", "Main drops"}, {"r", "Rare drop table"}, {"t", "Tertiary"}};
         for (var part : parts) {
@@ -645,13 +644,13 @@ class SearchResults implements MapView.Overlay, MapView.HitLayer {
                     add(body, 8, heading(part[1], width));
                     first = false;
                 }
-                JLabel icon = pictureIcon(PICTURE);
-                itemPictures.accept(drop.item, icon);
-                long value = value(prices.price(drop.item), drop.amount);
-                Runnable open = () -> findItem(drop.name);
-                add(body, 3, clickableRow(pictureRow(icon, bold(link(drop.name, open, width - PICTURE - 8)),
-                    grey(dotted(drop.rarity, drop.quantity, value >= 0 ? "GE " + gp(value) : null, drop.version),
-                        width - PICTURE - 8)), open));
+                var icon = pictureIcon(PICTURE);
+                if (itemNames != null) {
+                    itemNames.picture(drop.item, icon);
+                }
+                long value = value(price(drop.item), drop.amount);
+                add(body, 3, itemRow(icon, drop.name, dotted(drop.rarity, drop.quantity,
+                    value >= 0 ? "GE " + gp(value) : null, drop.version), () -> findItem(drop.name), width));
             }
         }
     }
@@ -675,13 +674,11 @@ class SearchResults implements MapView.Overlay, MapView.HitLayer {
         for (var dropper : result.droppers) {
             // The first 1000 droppers get their picture, each asked of the map server once its row is in view, then
             // kept on disk.
-            JLabel icon = shown++ < 1000 ? pictureLabel(dropper.npc, PICTURE) : pictureIcon(PICTURE);
-            Runnable open = () -> findMonster(dropper.name, dropper.table);
-            int w = width - PICTURE - 8;
-            JPanel row = pictureRow(icon, bold(link(dropper.name, open, w)), grey(dotted(dropper.rarity,
-                dropper.quantity, places(dropper.places), dropper.version), w));
+            var icon = shown++ < 1000 ? pictureLabel(dropper.npc, PICTURE) : pictureIcon(PICTURE);
+            var row = itemRow(icon, dropper.name, dotted(dropper.rarity, dropper.quantity,
+                places(dropper.places), dropper.version), () -> findMonster(dropper.name, dropper.table), width);
             row.putClientProperty(NAMED, dropper.name);
-            add(listed, 3, clickableRow(row, open));
+            add(listed, 3, row);
         }
         body.add(listed);
         filterRows();
@@ -691,7 +688,7 @@ class SearchResults implements MapView.Overlay, MapView.HitLayer {
     void placesTab(String shown, JPanel header, JPanel body, int width) {
         var groups = result.groups.stream().filter(g -> shown.equals(category(g))).collect(Collectors.toList());
         if (shown.equals(SHOPS)) {
-            String sort = shopSort != null ? shopSort : view.near() != null ? "nearest" : "stock";
+            var sort = shopSort != null ? shopSort : view.near() != null ? "nearest" : "stock";
             add(header, 6, choice(new String[][]{{"nearest", "Nearest"}, {"stock", "Stock"}, {"name", "Name"}}, sort, pick -> {
                     shopSort = pick;
                     refresh();
@@ -763,7 +760,7 @@ class SearchResults implements MapView.Overlay, MapView.HitLayer {
 
     /** An NPC's picture {@code size} wide and high once it came; an empty square meanwhile. */
     JLabel pictureLabel(int npc, int size) {
-        JLabel label = pictureIcon(size);
+        var label = pictureIcon(size);
         npcPictures.show(npc, label);
         return label;
     }
@@ -773,7 +770,7 @@ class SearchResults implements MapView.Overlay, MapView.HitLayer {
      * see-through one was painted over itself each time a picture arrived, and flashed until the card was drawn again.
      */
     static JLabel pictureIcon(int size) {
-        JLabel icon = new JLabel();
+        var icon = new JLabel();
         icon.setPreferredSize(new Dimension(size, size));
         icon.setHorizontalAlignment(JLabel.CENTER);
         return icon;
@@ -781,9 +778,9 @@ class SearchResults implements MapView.Overlay, MapView.HitLayer {
 
     /** A picture at the left, words stacked beside it. */
     static JPanel pictureRow(JComponent icon, JComponent... words) {
-        JPanel row = panel(new BorderLayout(8, 0));
+        var row = panel(new BorderLayout(8, 0));
         row.add(icon, WEST);
-        JPanel column = column();
+        var column = column();
         for (var word : words) {
             column.add(word);
         }
@@ -793,16 +790,16 @@ class SearchResults implements MapView.Overlay, MapView.HitLayer {
     }
 
     JComponent place(Group group, int width) {
-        JPanel row = column();
-        String where = placeName(group, result.title);
+        var row = column();
+        var where = placeName(group, result.title);
         boolean undrawn = undrawn(group);
         row.add(bold(undrawn ? text(where, WHITE, true, width) : link(where, () -> look(group), width)));
         if (undrawn) {
             row.add(text("Not on the map yet", new Color(255, 190, 120), false, width));
         }
         var map = mapOf(group);
-        int floor = group.points.get(0).getPlane();
-        String facts = dotted(group.note, map != null && map.id != SURFACE && !map.name.equals(where) ? map.name
+        int floor = group.points.isEmpty() ? 0 : group.points.get(0).getPlane();
+        var facts = dotted(group.note, map != null && map.id != SURFACE && !map.name.equals(where) ? map.name
             : null, floor > 0 ? "Floor " + floor : null, away(view.near(), group.center()));
         if (!facts.isEmpty()) {
             row.add(grey(facts, width));
@@ -823,7 +820,7 @@ class SearchResults implements MapView.Overlay, MapView.HitLayer {
             return below ? "underground" : "on the surface";
         }
         int d = player.distanceTo2D(place);
-        String tiles = d >= 1000 ? String.format(ROOT, "%.1fk tiles", d / 1000.0) : plural(d, "tile");
+        var tiles = d >= 1000 ? String.format(ROOT, "%.1fk tiles", d / 1000.0) : plural(d, "tile");
         return tiles + " " + MapScreen.compass(player, place);
     }
 
@@ -843,10 +840,10 @@ class SearchResults implements MapView.Overlay, MapView.HitLayer {
         /** The list in a scroll pane of its own ({@code scroll} makes one), the header above it. */
         Sections scrolling(Function<JComponent, JScrollPane> scroll) {
             remove(body);
-            JPanel top = new JPanel(new BorderLayout());
+            var top = new JPanel(new BorderLayout());
             top.setOpaque(false);
             top.add(body, NORTH);
-            JScrollPane pane = scroll.apply(top);
+            var pane = scroll.apply(top);
             pane.setOpaque(false);
             pane.getViewport().setOpaque(false);
             add(pane, CENTER);
@@ -879,22 +876,31 @@ class SearchResults implements MapView.Overlay, MapView.HitLayer {
 
     /** A row of choices ("Sort by  Nearest  Stock  Name"), the one chosen white; another clicked is picked. */
     static JComponent choice(String[][] options, String chosen, Consumer<String> pick, int width) {
+        return optionsRow(Arrays.asList(options), chosen, pick, width, false);
+    }
+
+    static JComponent optionsRow(List<String[]> options, String chosen, Consumer<String> pick, int width, boolean tabs) {
         var parts = new ArrayList<JComponent>();
-        JLabel sort = new JLabel("Sort by");
-        sort.setForeground(SOFT);
-        sort.setFont(FontManager.getRunescapeSmallFont());
-        parts.add(sort);
-        for (var option : options) {
-            boolean active = option[0].equals(chosen);
-            JLabel label = optionLabel(option[1], active);
-            parts.add(active ? label : clickable(label, () -> pick.accept(option[0]), true));
+        if (!tabs) {
+            var lead = new JLabel("Sort by");
+            lead.setForeground(SOFT);
+            lead.setFont(FontManager.getRunescapeSmallFont());
+            parts.add(lead);
         }
-        return wrapLabels(parts, 10, width);
+        for (var o : options) {
+            boolean active = o[0].equals(chosen);
+            var label = optionLabel(o[1], active);
+            if (tabs) {
+                label.setBorder(BorderFactory.createMatteBorder(0, 0, 2, 0, active ? WHITE : new Color(0, 0, 0, 0)));
+            }
+            parts.add(active && !tabs ? label : clickable(label, () -> pick.accept(o[0]), !active));
+        }
+        return wrapLabels(parts, tabs ? 12 : 10, width);
     }
 
     /** A tab or a choice, white and bold while it is the one shown. */
     static JLabel optionLabel(String text, boolean active) {
-        JLabel label = InfoCard.plain(text);
+        var label = InfoCard.plain(text);
         label.setForeground(active ? WHITE : LINK);
         label.setFont(label.getFont().deriveFont(active ? BOLD : PLAIN));
         return label;
@@ -931,21 +937,32 @@ class SearchResults implements MapView.Overlay, MapView.HitLayer {
 
     /** A component that runs {@code action} when clicked anywhere on it, lit faintly while the mouse is over it. */
     static <T extends JComponent> T clickableRow(T row, Runnable action) {
-        row.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-        row.addMouseListener(new MouseAdapter() {
+        return clickable(row, action, false);
+    }
+
+    /** A component that runs {@code action} when clicked; {@code hover}: a link that turns white under the mouse. */
+    static <T extends JComponent> T clickable(T c, Runnable action, boolean hover) {
+        c.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        c.addMouseListener(new MouseAdapter() {
             public void mouseClicked(MouseEvent e) {
                 action.run();
             }
 
             public void mouseEntered(MouseEvent e) {
-                light(row, true);
+                light(c, true);
+                if (hover) {
+                    c.setForeground(WHITE);
+                }
             }
 
             public void mouseExited(MouseEvent e) {
-                light(row, false);
+                light(c, false);
+                if (hover) {
+                    c.setForeground(LINK);
+                }
             }
         });
-        return row;
+        return c;
     }
 
     /** Lights the row {@code c} is on: the nearest panel up from it with a mouse listener of its own. */
@@ -978,7 +995,7 @@ class SearchResults implements MapView.Overlay, MapView.HitLayer {
     List<JButton> buttons(String page) {
         var buttons = new ArrayList<JButton>();
         if (result != null && result.kind != null && stopAdder != null) {
-            String kind = result.kind;
+            var kind = result.kind;
             buttons.add(tip(button("+ Stop", () -> stopAdder.accept(Tour.Stop.kind(kind))), t("t4")));
         }
         var closest = closest();
@@ -1003,30 +1020,20 @@ class SearchResults implements MapView.Overlay, MapView.HitLayer {
     }
 
     static Group closest(List<Group> groups, WorldPoint me) {
-        Group best = null;
-        long bestDistance = Long.MAX_VALUE;
-        for (var group : groups) {
-            for (var p : group.points) {
-                long d = distance(p, me);
-                if (d < bestDistance) {
-                    best = group;
-                    bestDistance = d;
-                }
-            }
-        }
-        return best;
+        return groups.stream().min(comparingLong(g -> g.points.stream().mapToLong(p -> distance(p, me)).min()
+            .orElse(Long.MAX_VALUE))).orElse(null);
     }
 
     /** A see-through panel, left-aligned in a column. */
     static JPanel panel(LayoutManager layout) {
-        JPanel panel = new Lit(layout);
+        var panel = new Lit(layout);
         panel.setOpaque(false);
         panel.setAlignmentX(LEFT_ALIGNMENT);
         return panel;
     }
 
     static JPanel column() {
-        JPanel panel = panel(null);
+        var panel = panel(null);
         panel.setLayout(new BoxLayout(panel, BoxLayout.Y_AXIS));
         return panel;
     }
@@ -1042,7 +1049,7 @@ class SearchResults implements MapView.Overlay, MapView.HitLayer {
     }
 
     static JButton button(String text, Runnable action) {
-        JButton button = new JButton(text);
+        var button = new JButton(text);
         button.setFocusable(false);
         button.addActionListener(e -> action.run());
         return button;
@@ -1050,7 +1057,7 @@ class SearchResults implements MapView.Overlay, MapView.HitLayer {
 
     /** A left-aligned button that looks like text. */
     static JButton flat(String text, String tip, Runnable action) {
-        JButton button = button(text, action);
+        var button = button(text, action);
         button.setHorizontalAlignment(JButton.LEFT);
         button.setBorderPainted(false);
         button.setContentAreaFilled(false);
@@ -1064,16 +1071,20 @@ class SearchResults implements MapView.Overlay, MapView.HitLayer {
     }
 
     static JMenuItem item(JPopupMenu menu, int at, String text, Runnable action) {
-        JMenuItem item = plainItem(text);
+        var item = plainItem(text);
         item.addActionListener(e -> action.run());
         menu.insert(item, at);
         return item;
     }
 
     /** Names from the server's files as they are: a leading {@code <html>} must not render (remote images). */
+    static <T extends JComponent> T noHtml(T c) {
+        c.putClientProperty("html.disable", Boolean.TRUE);
+        return c;
+    }
+
     static JMenuItem plainItem(String text) {
-        JMenuItem item = new JMenuItem();
-        item.putClientProperty("html.disable", Boolean.TRUE);
+        var item = noHtml(new JMenuItem());
         item.setText(text);
         return item;
     }
@@ -1081,7 +1092,7 @@ class SearchResults implements MapView.Overlay, MapView.HitLayer {
     /** The same for a choice's names. */
     static <T extends JComboBox<?>> T plainChoices(T box) {
         if (box.getRenderer() instanceof JComponent) {
-            ((JComponent) box.getRenderer()).putClientProperty("html.disable", Boolean.TRUE);
+            noHtml((JComponent) box.getRenderer());
         }
         return box;
     }
@@ -1110,14 +1121,14 @@ class SearchResults implements MapView.Overlay, MapView.HitLayer {
 
     /** A list's line: {@code bold} one point larger, a pixel of space above and below. */
     static JLabel text(String text, Color color, boolean bold, int width) {
-        JLabel label = text(text, color, bold ? BOLD : PLAIN, bold ? 1 : 0, width);
+        var label = text(text, color, bold ? BOLD : PLAIN, bold ? 1 : 0, width);
         label.setBorder(BorderFactory.createEmptyBorder(1, 0, 1, 0));
         return label;
     }
 
     /** Text in {@code style} ({@link Font#BOLD} or plain), {@code larger} points above the usual size. */
     static JLabel text(String text, Color color, int style, float larger, int width) {
-        JLabel label = new JLabel();
+        var label = new JLabel();
         // Font and colour before the text: changing either makes an HTML label parse its text again.
         if (style != PLAIN || larger != 0) {
             label.setFont(label.getFont().deriveFont(style, label.getFont().getSize2D() + larger));
@@ -1140,23 +1151,6 @@ class SearchResults implements MapView.Overlay, MapView.HitLayer {
 
     static JLabel link(String text, Runnable action, int width) {
         return clickable(text(text, LINK, false, width), action, true);
-    }
-
-    /** A label that runs {@code action} when clicked; {@code hover}: a link that turns white under the mouse. */
-    static JLabel clickable(JLabel label, Runnable action, boolean hover) {
-        clickableRow(label, action);
-        if (hover) {
-            label.addMouseListener(new MouseAdapter() {
-                public void mouseEntered(MouseEvent e) {
-                    label.setForeground(WHITE);
-                }
-
-                public void mouseExited(MouseEvent e) {
-                    label.setForeground(LINK);
-                }
-            });
-        }
-        return label;
     }
 
     static final BasicStroke EDGE = new BasicStroke(1.2f);
@@ -1190,7 +1184,7 @@ class SearchResults implements MapView.Overlay, MapView.HitLayer {
         return sprite(width + 2, height + 2, device, g -> {
             g.setRenderingHint(KEY_TEXT_ANTIALIASING, VALUE_TEXT_ANTIALIAS_ON);
             g.setFont(LABEL_FONT);
-            var box = new RoundRectangle2D.Double(1, 1, width, height, 8, 8);
+            var box = MapView.roundRect(1, 1, width, height, 8);
             g.setColor(LABEL_BACKGROUND);
             g.fill(box);
             g.setColor(color);
@@ -1203,7 +1197,7 @@ class SearchResults implements MapView.Overlay, MapView.HitLayer {
     static final Map<Color, Color> FADED = new ConcurrentHashMap<>();
 
     public void paint(Graphics2D g, MapView projection) {
-        Result shown = result;
+        var shown = result;
         var viewMap = projection.map();
         if (shown == null || viewMap == null) {
             return;
@@ -1216,10 +1210,12 @@ class SearchResults implements MapView.Overlay, MapView.HitLayer {
         cap(tags, device != tagsDevice ? -1 : 5000);
         tagsDevice = device;
         for (var group : shown.groups) {
+            var map = group.points.isEmpty() ? null : mapOf(group);
+            if (map == null || viewMap.id != FULL && map != viewMap) {
+                continue;
+            }
             var b = bounds(group);
-            // A place the map draws elsewhere (the Kalphite Lair, the Brimhaven Dungeon's raised paths) moves as its first
-            // point does, on the floor one stands on there.
-            var first = standing(group.points.get(0), view.ground());
+            var first = groupFirst.computeIfAbsent(group, grp -> standing(grp.points.get(0), view.ground()));
             var moved = projection.shown(first);
             int dx = moved.getX() - first.getX(), dy = moved.getY() - first.getY();
             double left = projection.screenX(b[0] + dx), right = projection.screenX(b[2] + 1 + dx);
@@ -1227,14 +1223,10 @@ class SearchResults implements MapView.Overlay, MapView.HitLayer {
             if (right < -150 || left > projection.width() + 150 || bottom < -20 || top > projection.height() + 60) {
                 continue;
             }
-            var map = mapOf(group);
-            if (map == null || viewMap.id != FULL && map != viewMap) {
-                continue;
-            }
-            Color color = group.color != null ? group.color : DOT;
-            Color fill = moved.getPlane() != projection.plane()
+            var color = group.color != null ? group.color : DOT;
+            var fill = moved.getPlane() != projection.plane()
                 ? FADED.computeIfAbsent(color, c -> RouteFeature.alpha(c, 110)) : color;
-            BufferedImage arrow = arrowSprite(fill, r, device);
+            var arrow = arrowSprite(fill, r, device);
             double half = arrow.getWidth() / device / 2, tall = arrow.getHeight() / device - 2;
             for (var p : group.points) {
                 double x = projection.screenX(p.getX() + dx + 0.5), y = projection.screenY(p.getY() + dy + 0.5);
@@ -1257,5 +1249,77 @@ class SearchResults implements MapView.Overlay, MapView.HitLayer {
             // Upright on a turned map, above its arrows.
             MapView.upright(g, x, y + r * 3 + 4, () -> blit(g, tag, x - width / 2.0 - 1, y - metrics.getHeight() - 1));
         }
+    }
+
+    /** Text field showing a grey hint while empty and unfocused, and a clear cross on the right while non-empty. */
+    @RequiredArgsConstructor
+    static class HintField extends JTextField {
+        static final Color HINT = new Color(150, 150, 150);
+        static final int CROSS = 18;
+        final Supplier<String> hint;
+        Runnable cleared = () -> {};
+
+        {
+            addMouseListener(new MouseAdapter() {
+                public void mousePressed(MouseEvent e) {
+                    if (!getText().isEmpty() && e.getX() >= getWidth() - getInsets().right) {
+                        setText("");
+                        cleared.run();
+                    }
+                }
+            });
+        }
+
+        public Insets getInsets() {
+            var i = super.getInsets();
+            return new Insets(i.top, i.left, i.bottom, i.right + CROSS);
+        }
+
+        protected void paintComponent(Graphics g) {
+            super.paintComponent(g);
+            boolean empty = getText().isEmpty();
+            if (empty && isFocusOwner()) {
+                return;
+            }
+            var g2 = (Graphics2D) g.create();
+            g2.setRenderingHint(KEY_TEXT_ANTIALIASING, VALUE_TEXT_ANTIALIAS_ON);
+            g2.setColor(HINT);
+            if (empty) {
+                var m = g2.getFontMetrics();
+                g2.drawString(hint.get(), getInsets().left + 2, (getHeight() + m.getAscent() - m.getDescent()) / 2);
+            } else {
+                glyph(g2, "CLEAR", getWidth() - getInsets().right + CROSS / 2, getHeight() / 2);
+            }
+            g2.dispose();
+        }
+    }
+
+    static void onEdit(JTextComponent field, Runnable edited) {
+        field.getDocument().addDocumentListener(new DocumentListener() {
+            public void insertUpdate(DocumentEvent e) {
+                edited.run();
+            }
+
+            public void removeUpdate(DocumentEvent e) {
+                edited.run();
+            }
+
+            public void changedUpdate(DocumentEvent e) {
+                edited.run();
+            }
+        });
+    }
+
+    static void bind(JComponent field, int key, String name, Runnable action, BooleanSupplier when) {
+        field.getInputMap().put(KeyStroke.getKeyStroke(key, 0), name);
+        field.getActionMap().put(name, new AbstractAction() {
+            public boolean isEnabled() {
+                return when.getAsBoolean();
+            }
+
+            public void actionPerformed(ActionEvent e) {
+                action.run();
+            }
+        });
     }
 }

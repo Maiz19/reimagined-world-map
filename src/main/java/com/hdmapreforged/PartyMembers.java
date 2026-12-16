@@ -136,8 +136,7 @@ class PartyMembers {
     /** What a member got this session; null while nothing yet. */
     synchronized Session session(long id) {
         var session = find(id).session;
-        return session == null || session.top.isEmpty() && Arrays.stream(session.xp).allMatch(x -> x == 0) ? null
-            : session.copy();
+        return session.top.isEmpty() && Arrays.stream(session.xp).allMatch(x -> x == 0) ? null : session.copy();
     }
 
     /**
@@ -146,7 +145,7 @@ class PartyMembers {
      */
     synchronized void state(long id, HdMapPartyState message, long at) {
         var member = of(id);
-        Gear before = member.gear;
+        var before = member.gear;
         if (message.fresh() || message.isUnshared()) {
             member.experience = null;
         }
@@ -206,14 +205,16 @@ class PartyMembers {
         // (a pet, a clue: worth nothing in coins, they would drop off the list), then the most valuable.
         var same = drop.name == null ? null : session.top.stream().filter(l -> l.item == drop.item).findFirst().orElse(null);
         session.top.remove(same);
-        session.top.add(same == null ? drop : new Loot(drop.item, same.quantity + drop.quantity, 0, drop.at, drop.name));
-        session.top.sort(BEST);
-        var ordered = new ArrayList<Loot>();
-        session.top.stream().filter(l -> l.name != null).sorted(Comparator.comparingLong((Loot l) -> -l.at)).limit(2)
-            .forEach(ordered::add);
-        session.top.stream().filter(l -> l.name == null).forEach(ordered::add);
-        session.top.clear();
-        session.top.addAll(ordered);
+        int qty = same == null ? drop.quantity : (int) Math.min(Integer.MAX_VALUE, (long) same.quantity + drop.quantity);
+        session.top.add(same == null ? drop : new Loot(drop.item, qty, 0, drop.at, drop.name));
+        session.top.sort(Comparator.comparing((Loot l) -> l.name == null)
+            .thenComparingLong(l -> l.name != null ? -l.at : -l.value));
+        int untradeables = 0;
+        for (var it = session.top.iterator(); it.hasNext(); ) {
+            if (it.next().name != null && ++untradeables > 2) {
+                it.remove();
+            }
+        }
         for (var kept : List.of(session.latest, session.top)) {
             if (kept.size() > SESSION_DROPS) {
                 kept.subList(SESSION_DROPS, kept.size()).clear();
@@ -236,7 +237,7 @@ class PartyMembers {
     /** A copy without the old ones, which go. */
     static <T> List<T> recent(List<T> list, Predicate<T> old) {
         if (list == null) {
-            return Collections.emptyList();
+            return List.of();
         }
         list.removeIf(old);
         return new ArrayList<>(list);
@@ -252,7 +253,7 @@ class PartyMembers {
 
     /** A location from our own message; a null point means they left the game. */
     synchronized void update(long id, WorldPoint point, int world, String name, boolean house, long now) {
-        Member member = members.computeIfAbsent(id, k -> new Member());
+        var member = of(id);
         // From a version that sent the house's room template (far off any map): its last spot outside, in a house.
         boolean template = point != null && HouseTracker.isTemplate(point.getX(), point.getY());
         member.point = template ? member.point : point;
@@ -267,7 +268,7 @@ class PartyMembers {
 
     /** A location from RuneLite's Party plugin, used only while no recent message of ours came. */
     synchronized boolean updateFromCore(long id, WorldPoint point, long now) {
-        Member member = members.computeIfAbsent(id, k -> new Member());
+        var member = of(id);
         if (now - member.ownUpdated < OWN_MESSAGE_PRIORITY_MILLIS) {
             return false;
         }
@@ -279,7 +280,7 @@ class PartyMembers {
 
     /** From RuneLite's party data, when the member's own messages carry none. */
     synchronized void name(long id, String name) {
-        Member member = members.get(id);
+        var member = members.get(id);
         name = clean(name);
         // A member's own messages carry their name when they have the plugin: only then is this the fallback.
         if (member != null && name != null && (member.name == null || member.ownUpdated < 0)) {
@@ -293,7 +294,7 @@ class PartyMembers {
     }
 
     synchronized void avatar(long id, BufferedImage avatar) {
-        Member member = members.get(id);
+        var member = members.get(id);
         if (member != null) {
             member.avatar = avatar;
         }
@@ -348,7 +349,7 @@ class PartyMembers {
     synchronized List<Marker> markers(long now) {
         var markers = new ArrayList<Marker>();
         for (var entry : members.entrySet()) {
-            Member member = entry.getValue();
+            var member = entry.getValue();
             long age = Math.max(0, now - member.updated);
             if (member.point == null || age > GONE_MILLIS) {
                 continue;
@@ -357,7 +358,7 @@ class PartyMembers {
                 member.house));
         }
         markers.sort((a, b) -> Long.compare(b.ageMillis, a.ageMillis));
-        return Collections.unmodifiableList(markers);
+        return List.copyOf(markers);
     }
 
     /** Full until FRESH_MILLIS, then fading linearly to MIN_ALPHA over FADE_MILLIS. */

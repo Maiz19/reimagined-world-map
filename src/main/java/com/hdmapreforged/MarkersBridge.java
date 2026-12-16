@@ -37,13 +37,12 @@ class MarkersBridge {
 
     static PluginMessage tiles(List<Tile> tiles) {
         var list = new ArrayList<Map<String, Object>>();
-        for (Tile tile : tiles.subList(0, Math.min(MAX_TILES, tiles.size()))) {
+        for (var tile : tiles.subList(0, Math.min(MAX_TILES, tiles.size()))) {
             var entry = new HashMap<String, Object>();
             entry.put("point", tile.point);
             entry.put("color", tile.color);
             // Follows the colour's transparency, so fading tiles fade as a whole.
-            entry.put("fill", tile.fill != null ? tile.fill : new Color(tile.color.getRed(), tile.color.getGreen(),
-                tile.color.getBlue(), tile.color.getAlpha() * 50 / 255));
+            entry.put("fill", tile.fill != null ? tile.fill : RouteFeature.alpha(tile.color, tile.color.getAlpha() * 50 / 255));
             entry.put("width", tile.width);
             if (tile.label != null) {
                 entry.put("label", tile.label);
@@ -78,10 +77,8 @@ class MarkersBridge {
      * it. A null text takes it away.
      */
     static PluginMessage head(String text, Color color, Player player) {
-        var data = new HashMap<String, Object>();
-        data.put("owner", OWNER + "-text");
-        data.put("texts", text == null ? List.of() : List.of(Map.of("text", text, "color", color, "player", player)));
-        return new PluginMessage(NAMESPACE, "texts", data);
+        return new PluginMessage(NAMESPACE, "texts", Map.of("owner", OWNER + "-text",
+            "texts", text == null ? List.of() : List.of(Map.of("text", text, "color", color, "player", player))));
     }
 
     static PluginMessage clear() {
@@ -90,11 +87,6 @@ class MarkersBridge {
 
     /** Ours, with {@code list} under its name (none: null). */
     static PluginMessage message(String name, Object list) {
-        var data = new HashMap<String, Object>();
-        data.put("owner", OWNER);
-        if (list != null) {
-            data.put(name, list);
-        }
-        return new PluginMessage(NAMESPACE, name, data);
+        return new PluginMessage(NAMESPACE, name, list == null ? Map.of("owner", OWNER) : Map.of("owner", OWNER, name, list));
     }
 }

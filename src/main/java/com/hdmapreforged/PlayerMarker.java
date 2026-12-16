@@ -46,7 +46,7 @@ class PlayerMarker {
 
     /** The box round a marker in a house, at its portal: room above for its label. */
     static void box(Graphics2D g, double x, double y, double ring, Color color) {
-        var box = new RoundRectangle2D.Double(x - ring - 12, y - ring - 26, ring * 2 + 24, ring * 2 + 44, 10, 10);
+        var box = MapView.roundRect(x - ring - 12, y - ring - 26, ring * 2 + 24, ring * 2 + 44, 10);
         g.setColor(SHADOW);
         g.fill(box);
         g.setColor(color);

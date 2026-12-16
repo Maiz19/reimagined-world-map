@@ -134,7 +134,7 @@ final class RouteFiles {
 
     /** The same, where a missing table is an error. */
     static InputStream require(String resource) throws IOException {
-        InputStream in = open(resource);
+        var in = open(resource);
         if (in == null) {
             throw new IOException("Missing " + resource);
         }

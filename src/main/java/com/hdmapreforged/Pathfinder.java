@@ -1,6 +1,7 @@
 package com.hdmapreforged;
 
 import static com.hdmapreforged.GameWalk.*;
+import static java.util.Collections.*;
 import static java.util.stream.Collectors.*;
 import static com.hdmapreforged.RouteFiles.*;
 import static com.hdmapreforged.IntMap.MISSING;
@@ -52,9 +53,9 @@ final class Pathfinder {
      */
     final IntMap closedSteps = new IntMap(64);
     /** The heuristic's jump bounds as last worked out, by goal and the request's jumps: re-plans and a tour's stops. */
-    final Map<List<Integer>, int[][]> bounds = Collections.synchronizedMap(new LruMap<>(32, BOUNDS_KEPT));
+    final Map<List<Integer>, int[][]> bounds = synchronizedMap(new LruMap<>(32, BOUNDS_KEPT));
     /** Enough for a tour's stops (up to 12) and the player's own target. */
-    static final int BOUNDS_KEPT = 16;
+    static final int BOUNDS_KEPT = 64;
 
     Pathfinder(CollisionMap map, SeaMap sea) {
         this.map = map;
@@ -65,9 +66,9 @@ final class Pathfinder {
         // The map version's passages as its build worked them out (BuildPassages), in its order, which breaks ties in
         // the search (a route.zip made before passages.tsv is not used: HdMapReforgedPlugin.useVersion). The Agility
         // shortcuts among them (their ways: the W rows, first) are added only to requests whose player meets one.
-        InputStream in = RouteFiles.open(DIR + "passages.tsv");
+        var in = open(DIR + "passages.tsv");
         try {
-            RouteFiles.rows(in == null ? InputStream.nullInputStream() : in, 0, c -> {
+            rows(in == null ? InputStream.nullInputStream() : in, 0, c -> {
                 try {
                     passage(c, edges, atShortcuts, ways);
                 } catch (RuntimeException e) {
@@ -77,8 +78,8 @@ final class Pathfinder {
         } catch (IOException e) {
             // Those read so far.
         }
-        shortcutPassages = Collections.unmodifiableList(atShortcuts);
-        passages = Collections.unmodifiableList(edges);
+        shortcutPassages = List.copyOf(atShortcuts);
+        passages = List.copyOf(edges);
         passagesByOrigin = EdgeIndex.of(edges, 0, false);
         passagesByDestination = EdgeIndex.of(edges, 0, true);
         heuristicPassages = edges.stream().filter(e -> shortCut(e, RUN)).collect(toUnmodifiableList());
@@ -111,7 +112,7 @@ final class Pathfinder {
 
     /** A list of the map version's by its name; empty while it has none. */
     static List<String> list(String name) {
-        return RouteFiles.tables().list(name);
+        return tables().list(name);
     }
 
     /** Whether the step from {@code node} by (dx, dy) is one a gates.tsv row closes. */
@@ -204,12 +205,9 @@ final class Pathfinder {
         // No ground on this floor around the spot, but the very spot is ground on another floor (a dungeon's raised part
         // the map shows as floor 1, ours as floor 2: the Brimhaven Dungeon's at 2633 9491): that floor's spot.
         if (map.walkableNear(x, y, z, 2) < 0) {
-            for (int dz = 1; dz < 4; dz++) {
-                for (int other : new int[]{z - dz, z + dz}) {
-                    if (other >= 0 && other <= 3 && map.walkable(x, y, other) && !pocket(pack(x, y, other), out)) {
-                        return pack(x, y, other);
-                    }
-                }
+            int same = otherFloor(x, y, z, 0, true, out);
+            if (same >= 0) {
+                return same;
             }
         }
         int near = nearestOpen(x, y, z, SNAP_RADIUS, out);
@@ -234,11 +232,12 @@ final class Pathfinder {
         return near >= 0 || z != 0 || sea == null ? near : sea.nearestBlock(x, y, 3 * CELL, 99);
     }
 
-    /** {@code open}: the nearest open non-pocket tile, else any walkable one. */
+    /** {@code open}: the nearest open non-pocket tile, else any walkable one; radius 0 checks the exact spot. */
     int otherFloor(int x, int y, int z, int radius, boolean open, IntPredicate out) {
         for (int dz = 1; dz < 4; dz++) {
             for (int other : new int[]{z - dz, z + dz}) {
                 int near = other < 0 || other > 3 ? -1
+                    : radius == 0 ? (map.walkable(x, y, other) ? pack(x, y, other) : -1)
                     : open ? nearestOpen(x, y, other, radius, out) : map.walkableNear(x, y, other, radius);
                 if (near >= 0 && !(open && pocket(near, out))) {
                     return near;
@@ -310,19 +309,20 @@ final class Pathfinder {
     }
 
     Route kept(RouteRequest request, BooleanSupplier cancelled, int costLimit) {
-        Route route = walkOrSail(request, cancelled, costLimit);
+        var route = walkOrSail(request, cancelled, costLimit);
         // Kept out of the Wilderness, yet no way around it gets there (the Mage Arena's bank, Entrana's dungeon without a
         // boat): through it after all, and the route says so.
-        // Not when it only stopped at a cost limit: a way around may cost more, and the Wilderness is no cheaper way.
-        if (avoids(request) && route.keptOut && (route.outcome == NEAREST
-            || route.outcome == NONE) && !route.limited && !cancelled.getAsBoolean()) {
-            Route through = walkOrSail(request.viaWild(), cancelled, costLimit);
-            // Out of reach only if the search through it tried everything too; then its proof is the one kept (the one
-            // kept out counts every Wilderness tile as out of reach, so a way in there would not be searched again).
-            return through.outcome == FOUND ? through.withViaWild(true) : through.outcome == CANCELLED ? route
-                : through.exhausted ? route.withReached(through.reached) : route.withExhausted(false).withReached(null);
+        return avoids(request) && route.keptOut && (route.outcome == NEAREST || route.outcome == NONE) && !route.limited
+            && !cancelled.getAsBoolean() ? retry(route, walkOrSail(request.viaWild(), cancelled, costLimit), true) : route;
+    }
+
+    static Route retry(Route base, Route alt, boolean wild) {
+        if (alt.outcome == FOUND) {
+            return wild ? alt.withViaWild(true) : alt;
         }
-        return route;
+        var kept = !wild && alt.keptOut && !base.keptOut ? base.withKeptOut(true) : base;
+        return alt.outcome == CANCELLED ? kept : alt.exhausted ? kept.withReached(alt.reached)
+            : kept.withExhausted(false).withReached(null);
     }
 
     /**
@@ -341,27 +341,16 @@ final class Pathfinder {
             return route;
         }
         var ways = route.viaWild ? request.viaWild() : request;
-        Route there = walkOrSail(ways.between(request.start, near).withBank(request.bank), cancelled, costLimit);
+        var there = walkOrSail(ways.between(request.start, near), cancelled, costLimit);
         // Still out of reach itself: the proof stays, so it is not searched again from here.
         return there.outcome != FOUND ? route : there.near(route);
     }
 
     Route walkOrSail(RouteRequest request, BooleanSupplier cancelled, int costLimit) {
-        Route route = search(request, cancelled, costLimit);
+        var route = search(request, cancelled, costLimit);
         // Left without their boat (a place on land): sail only when walking does not get there (an island).
-        if (request.boat != null && (route.outcome == NEAREST || route.outcome == NONE) && !route.limited
-            && !cancelled.getAsBoolean()) {
-            Route sailed = search(request.boat, cancelled, costLimit);
-            if (sailed.outcome == FOUND) {
-                return sailed;
-            }
-            Route walked = sailed.keptOut && !route.keptOut ? route.withKeptOut(true) : route;
-            // Out of reach only if the boat's search tried everything too (not when it stopped at a limit); then its
-            // proof is the one kept (its ways are the walk's and more; the walk's own holds only without the boat).
-            return sailed.outcome == CANCELLED ? walked : sailed.exhausted ? walked.withReached(sailed.reached)
-                : walked.withExhausted(false).withReached(null);
-        }
-        return route;
+        return request.boat != null && (route.outcome == NEAREST || route.outcome == NONE) && !route.limited
+            && !cancelled.getAsBoolean() ? retry(route, search(request.boat, cancelled, costLimit), false) : route;
     }
 
     /** Whether a search for this request stays out of the Wilderness: asked to, and it neither starts nor ends there. */
@@ -371,20 +360,22 @@ final class Pathfinder {
     }
 
     Route search(RouteRequest request, BooleanSupplier cancelled, int costLimit) {
-        int target = request.target, goal = resolveGoal(target, waysOut(request));
+        int target = request.target;
+        int goal = target >= 0 && !isSea(target) && map.walkable(x(target), y(target), z(target)) ? target
+            : resolveGoal(target, waysOut(request));
         var all = new ArrayList<Edge>(passages.size() + request.edges.size() + request.startEdges.size());
         all.addAll(passages);
         int requestOffset = all.size();
         all.addAll(request.edges);
         int startOffset = all.size();
         all.addAll(request.startEdges);
-        var requestByOrigin = EdgeIndex.of(request.edges, requestOffset, false);
+        var requestByOrigin = request.index(requestOffset, false);
         int towards = goal >= 0 ? goal : target, step = request.running ? RUN : WALK;
         // Walking, each tile costs a whole tick; at sea a half one (a block of 4 tiles costs 2 ticks).
         int scale = request.sailingLevel < 0 ? step : RUN;
         var jumps = new ArrayList<Edge>(scale == RUN ? heuristicPassages : walkingPassages);
         var key = new ArrayList<Integer>(List.of(towards, scale));
-        for (Edge e : request.edges) {
+        for (var e : request.edges) {
             if (shortCut(e, scale)) {
                 jumps.add(e);
                 key.addAll(List.of(e.from, e.to, e.cost));
@@ -417,7 +408,7 @@ final class Pathfinder {
         int popped = 0;
         boolean limited = false;
         int found = -1;
-        while (!open.isEmpty() && popped < stopAt) {
+        while (open.size > 0 && popped < stopAt) {
             long item = open.pop();
             int node = (int) item, g = nodes.cost(node);
             if ((int) (item >>> 32) != g + heuristic.h(node)) {
@@ -491,11 +482,11 @@ final class Pathfinder {
         }
         // Tried everything, or proved from the goal's side: what was reached (or not) tells where else the target is out
         // of reach.
-        boolean tried = !limited && open.isEmpty(), exhausted = found < 0 && (proof != null || tried);
+        boolean tried = !limited && open.size == 0, exhausted = found < 0 && (proof != null || tried);
         Reached reached = found >= 0 ? null : tried ? new Reached(nodes.reached(), false) : proof;
         int end = found >= 0 ? found : best;
         var steps = end < 0 ? List.<Step>of() : steps(nodes, all, startOffset, end, found >= 0 ? target : -1, avoid);
-        Route route = end < 0 ? new Route(NONE, steps, 0, target, -1, exhausted, limited, popped, reached)
+        var route = end < 0 ? new Route(NONE, steps, 0, target, -1, exhausted, limited, popped, reached)
             : new Route(found >= 0 ? FOUND : NEAREST, steps, nodes.cost(end), target,
             steps.isEmpty() ? end : steps.get(steps.size() - 1).last(), exhausted, limited, popped, reached);
         return keptOut ? route.withKeptOut(true) : route;
@@ -527,7 +518,7 @@ final class Pathfinder {
 
         Backward(int goal, List<Edge> all, int requestOffset, RouteRequest request, boolean avoid) {
             this.all = all;
-            requestByDestination = EdgeIndex.of(request.edges, requestOffset, true);
+            requestByDestination = request.index(requestOffset, true);
             sailingLevel = request.sailingLevel;
             this.avoid = avoid;
             visit(goal);
@@ -557,14 +548,17 @@ final class Pathfinder {
                     int cx = cellX(node), cy = cellY(node);
                     if (sailingLevel >= 0 && sea.sailable(cx, cy, sailingLevel)) {
                         for (int d = 0; d < 8; d++) {
-                            visit(sea(cx + DX[d], cy + DY[d]));
+                            int nx = cx + DX[d], ny = cy + DY[d];
+                            if (nx >= 0 && ny >= 0 && nx < 1 << 12 && ny < 1 << 12) {
+                                visit(sea(nx, ny));
+                            }
                         }
                     }
                 } else {
                     int x = x(node), y = y(node), z = z(node);
                     for (int d = 0; d < 8; d++) {
                         int px = x - DX[d], py = y - DY[d];
-                        if (!map.canStep(px, py, z, DX[d], DY[d])) {
+                        if (px < 0 || py < 0 || !map.walkable(px, py, z) || !map.canStep(px, py, z, DX[d], DY[d])) {
                             continue;
                         }
                         int from = pack(px, py, z), closed = closedSteps.get(from);
@@ -622,7 +616,7 @@ final class Pathfinder {
         }
         boolean keptOut = false;
         for (int i : edges) {
-            Edge e = all.get(i);
+            var e = all.get(i);
             if (!(noWild && wilderness(e.to))) {
                 relax(nodes, open, heuristic, e.to, g + e.cost, i);
             } else {
@@ -664,7 +658,7 @@ final class Pathfinder {
             int via = nodes.via(node), parent = parent(nodes, all, startOffset, node);
             if (via >= 0 && all.get(via).kind != Edge.Kind.WALK) {
                 flush(reversed, run, nodes, shut);
-                Edge e = all.get(via);
+                var e = all.get(via);
                 int from = parent >= 0 ? parent : node;
                 reversed.add(new Step(Step.Kind.valueOf(e.kind.name()), new int[]{from, node}, e.name,
                     e.detail, e.time, new int[0], List.of(), e.category, e.said));
@@ -677,7 +671,7 @@ final class Pathfinder {
             node = parent;
         }
         flush(reversed, run, nodes, shut);
-        Collections.reverse(reversed);
+        reverse(reversed);
         int x = x(target), y = y(target), z = z(target);
         // A target one cannot stand on (a ladder clicked on the map): the free tiles beside it with no wall between.
         int[] beside = target < 0 || isSea(target) || map.walkable(x, y, z) ? new int[0] : IntStream.range(0, 4)
@@ -691,12 +685,10 @@ final class Pathfinder {
                 : all.stream().filter(e -> e.from >= 0 && e.to == jump.last() && Objects.equals(e.name, jump.name))
                 .mapToInt(e -> e.from).toArray());
             // Not onto an obstacle the planned walk went round: in the game it blocks until it is cut.
-            if (game != null && game.length <= walk.points.length
+            if (game != null && game.length >= 2 && game.length <= walk.points.length
                 && !newObstacle(map, game, walk.points, 0, walk.points.length - 1)) {
-                int[] doors = IntStream.range(1, game.length).filter(k -> map.door(x(game[k - 1]), y(game[k - 1]),
-                    z(game[k]), x(game[k]) - x(game[k - 1]), y(game[k]) - y(game[k - 1]))).toArray();
                 reversed.set(i - 1, new Step(Step.Kind.WALK, game, null, walk.detail,
-                    walk.cost * (game.length - 1) / (walk.points.length - 1), doors, walk.obstacles, null, Said.NONE));
+                    walk.cost * (game.length - 1) / (walk.points.length - 1), doors(game), walk.obstacles, null, Said.NONE));
                 if (jump != null) {
                     jump.points[0] = game[game.length - 1];
                 }
@@ -743,7 +735,7 @@ final class Pathfinder {
             int cost = nodes.cost(points[points.length - 1]) - nodes.cost(points[0]);
             boolean sailing = isSea(points[0]);
             var obstacles = new ArrayList<Obstacle>();
-            StringBuilder detail = new StringBuilder();
+            var detail = new StringBuilder();
             if (!sailing) {
                 points = straighten(map, shut, follow(map, shut, points));
                 for (int point : points) {
@@ -758,20 +750,19 @@ final class Pathfinder {
             } else {
                 points = straightSail(points);
             }
-            // Doors on the walk as drawn.
-            var doors = IntStream.builder();
-            for (int i = 1; i < points.length; i++) {
-                int a = points[i - 1], b = points[i], dx = x(b) - x(a), dy = y(b) - y(a);
-                if (!isSea(a) && (dx == 0 || dy == 0) && map.door(x(a), y(a), z(a), dx, dy)) {
-                    doors.add(i);
-                }
-            }
             reversed.add(new Step(sailing ? Step.Kind.SAIL : Step.Kind.WALK, points, null,
                 sailing ? hazards(points) : detail.length() > 0 ? detail.toString() : null, cost,
-                doors.build().toArray(), obstacles, null, Said.NONE));
+                sailing ? new int[0] : doors(points), obstacles, null, Said.NONE));
         }
         // Only the last point stays.
         run.subList(0, max(0, run.size() - 1)).clear();
+    }
+
+    int[] doors(int[] points) {
+        return IntStream.range(1, points.length).filter(i -> {
+            int a = points[i - 1], b = points[i], dx = x(b) - x(a), dy = y(b) - y(a);
+            return (dx == 0 || dy == 0) && map.door(x(a), y(a), z(a), dx, dy);
+        }).toArray();
     }
 
     String hazards(int[] points) {
@@ -802,7 +793,7 @@ final class Pathfinder {
             boolean[] done = new boolean[n];
             int[] from = new int[n], to = new int[n], cost = new int[n];
             for (int i = 0; i < n; i++) {
-                Edge e = jumps.get(i);
+                var e = jumps.get(i);
                 from[i] = e.from;
                 to[i] = e.to;
                 cost[i] = e.cost;
@@ -848,13 +839,57 @@ final class Pathfinder {
             if (cached < 0) {
                 int cx = bx * BLOCK + BLOCK / 2, cy = by * BLOCK + BLOCK / 2, min = Integer.MAX_VALUE;
                 for (int i = 0; i < origins.length; i++) {
-                    int d = max(abs(x(origins[i]) - cx), abs(fy(origins[i]) - cy));
+                    int dy = abs(fy(origins[i]) - cy);
+                    int d = max(abs(x(origins[i]) - cx), min(dy, 6400 - dy));
                     min = min(min, scale * max(0, d - BLOCK / 2) + bounds[i]);
                 }
                 cached = min;
                 area[cell] = cached;
             }
             return min(direct, cached);
+        }
+    }
+
+    /** A binary min-heap of longs (priority in the high bits, node in the low bits). */
+    static final class LongHeap {
+        long[] items = new long[1024];
+        int size;
+
+        void push(long value) {
+            if (size == items.length) {
+                items = Arrays.copyOf(items, size * 2);
+            }
+            int i = size++;
+            while (i > 0) {
+                int parent = (i - 1) >>> 1;
+                if (items[parent] <= value) {
+                    break;
+                }
+                items[i] = items[parent];
+                i = parent;
+            }
+            items[i] = value;
+        }
+
+        long pop() {
+            long top = items[0], last = items[--size];
+            int i = 0;
+            while (true) {
+                int child = 2 * i + 1;
+                if (child >= size) {
+                    break;
+                }
+                if (child + 1 < size && items[child + 1] < items[child]) {
+                    child++;
+                }
+                if (items[child] >= last) {
+                    break;
+                }
+                items[i] = items[child];
+                i = child;
+            }
+            items[i] = last;
+            return top;
         }
     }
 }

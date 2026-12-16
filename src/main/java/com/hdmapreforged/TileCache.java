@@ -141,7 +141,7 @@ class TileCache {
                 // into this one after its changed copy was deleted.
                 old.moveTo(fresh);
                 moved = true;
-                for (String path : gone) {
+                for (var path : gone) {
                     var p = path.split("/");
                     var tile = p.length == 3 ? fresh.join(p[0], p[1], p[2]) : null;
                     if (tile != null && tile.isFile()) {
@@ -153,8 +153,12 @@ class TileCache {
                 if (missingList.isFile()) {
                     var kept = new StringBuilder();
                     try (BufferedReader in = missingList.openBufferedReader()) {
-                        in.lines().filter(line -> Key.parse(line) != null && !changed.contains(Key.parse(line).path()))
-                            .forEach(line -> kept.append(line.trim()).append('\n'));
+                        in.lines().forEach(line -> {
+                            var k = Key.parse(line);
+                            if (k != null && !changed.contains(k.path())) {
+                                kept.append(line.trim()).append('\n');
+                            }
+                        });
                     }
                     missingList.write(kept.toString());
                 }
@@ -183,6 +187,11 @@ class TileCache {
                         deleteTree(fresh);
                     }
                 }
+                synchronized (this) {
+                    if (to.equals(upgradingTo)) {
+                        upgradingTo = null;
+                    }
+                }
                 return false;
             }
         }
@@ -194,7 +203,7 @@ class TileCache {
             return;
         }
         // Listed outside the lock: the map keeps painting meanwhile.
-        String fallback = previousOnDisk(version);
+        var fallback = previousOnDisk(version);
         synchronized (this) {
             if (version.equals(this.version)) {
                 return;
@@ -298,7 +307,7 @@ class TileCache {
     }
 
     void setNeed(Object view, int need) {
-        Integer old = need > 0 ? needs.put(view, need) : needs.remove(view);
+        var old = need > 0 ? needs.put(view, need) : needs.remove(view);
         frameNeed += need - (old == null ? 0 : old);
     }
 
@@ -324,8 +333,8 @@ class TileCache {
 
     /** Queue tiles farthest from the middle first. */
     synchronized BufferedImage get(Key key) {
-        BufferedImage image = peek(key);
-        Long failedAt = failed.get(key);
+        var image = peek(key);
+        var failedAt = failed.get(key);
         if (!(image != null && !stale.contains(key) || version == null || missing.contains(key) || loading.contains(key)
             // A failed tile is tried again after 30 seconds.
             || queued.contains(key) || failedAt != null && System.currentTimeMillis() - failedAt < 30_000)) {
@@ -348,14 +357,19 @@ class TileCache {
 
     /** Every tile downloaded again (the map looks wrong): those on disk go first, then those in memory. */
     void downloadAgain() {
+        clearAll();
         execute(() -> {
-            versionDirs().forEach(TileCache::deleteTree);
-            diskBytes.set(0);
-            synchronized (this) {
-                fallbackVersion = null;
-                clear();
+            synchronized (missingFile) {
+                versionDirs().forEach(TileCache::deleteTree);
+                diskBytes.set(0);
             }
+            clearAll();
         });
+    }
+
+    synchronized void clearAll() {
+        fallbackVersion = null;
+        clear();
     }
 
     synchronized void clear() {
@@ -375,12 +389,12 @@ class TileCache {
     void pump() {
         // At most 10 at once; OkHttp itself still caps requests at 5 per host, shared with the rest of RuneLite.
         while (inFlight < 10 && !queue.isEmpty()) {
-            Key key = queue.pollFirst();
+            var key = queue.pollFirst();
             queued.remove(key);
             loading.add(key);
             inFlight++;
             int started = generation;
-            String tileVersion = version;
+            var tileVersion = version;
             if (!execute(() -> load(key, tileVersion, started))) {
                 loading.remove(key);
                 inFlight--;
@@ -439,6 +453,8 @@ class TileCache {
             synchronized (this) {
                 if (current.equals(version)) {
                     memory.put(key, image);
+                    stale.remove(key);
+                    spare.remove(key);
                     trim();
                 }
             }
@@ -470,40 +486,45 @@ class TileCache {
 
     void load(Key key, String tileVersion, int started) {
         try {
-            BufferedImage cached = readCached(file(tileVersion, key), under(key));
+            var cached = readCached(file(tileVersion, key), under(key));
             if (cached != null) {
                 finish(key, started, cached, false, false);
                 return;
             }
-            String previous = fallbackVersion;
+            var previous = fallbackVersion;
             var old = previous == null ? null : file(previous, key);
             BufferedImage stale = old == null ? null : readCached(old, under(key));
             if (stale != null) {
                 showStale(key, started, stale);
             }
-            Call download = http.newCall(MapServer.request(MapServer.tile(tileVersion, key)));
-            calls.add(download);
-            download.enqueue(new Callback() {
-                public void onFailure(Call call, IOException e) {
-                    calls.remove(call);
+            synchronized (this) {
+                if (started != generation) {
                     finish(key, started, null, false, false);
+                    return;
                 }
+                var download = http.newCall(MapServer.request(MapServer.tile(tileVersion, key)));
+                calls.add(download);
+                download.enqueue(new Callback() {
+                    public void onFailure(Call call, IOException e) {
+                        calls.remove(call);
+                        finish(key, started, null, false, false);
+                    }
 
-                public void onResponse(Call call, Response response) {
-                    calls.remove(call);
-                    byte[] bytes;
-                    try (var body = response.body()) {
-                        bytes = bytes(response, body);
-                    } catch (IOException | RuntimeException e) {
-                        finish(key, started, null, false, false);
-                        return;
+                    public void onResponse(Call call, Response response) {
+                        calls.remove(call);
+                        byte[] bytes;
+                        try (var body = response.body()) {
+                            bytes = bytes(response, body);
+                        } catch (IOException | RuntimeException e) {
+                            finish(key, started, null, false, false);
+                            return;
+                        }
+                        if (!execute(() -> store(key, tileVersion, started, old, bytes))) {
+                            finish(key, started, null, false, false);
+                        }
                     }
-                    // The disk work on our own thread, not OkHttp's shared callback threads.
-                    if (!execute(() -> store(key, tileVersion, started, old, bytes))) {
-                        finish(key, started, null, false, false);
-                    }
-                }
-            });
+                });
+            }
         } catch (RuntimeException e) {
             finish(key, started, null, false, false);
         }
@@ -595,7 +616,7 @@ class TileCache {
         // Never fewer than a closed map keeps, so closing keeps the latest.
         int limit = Math.max(open ? frameNeed : 0, Math.min(memoryLimit, CLOSED_TILES));
         while (memory.size() > limit) {
-            Key oldest = memory.keySet().iterator().next();
+            var oldest = memory.keySet().iterator().next();
             var image = memory.remove(oldest);
             // An older version's tile shown meanwhile is not kept.
             if (!stale.remove(oldest) && open) {
@@ -649,7 +670,7 @@ class TileCache {
             return null;
         }
         boolean alpha = source.getColorModel().hasAlpha();
-        BufferedImage image = new BufferedImage(source.getWidth(), source.getHeight(), alpha && under == null
+        var image = new BufferedImage(source.getWidth(), source.getHeight(), alpha && under == null
             ? BufferedImage.TYPE_INT_ARGB_PRE : BufferedImage.TYPE_INT_RGB);
         var g = image.createGraphics();
         if (alpha && under != null) {
@@ -709,7 +730,7 @@ class TileCache {
     void mergeOlder(String current, String fallback) {
         var into = versionFolder(fallback);
         for (var dir : otherVersionDirs(current)) {
-            String name = dir.getFileName();
+            var name = dir.getFileName();
             if (name.equals(current) || name.equals(fallback) || !MapServer.isSafeVersion(name)) {
                 continue;
             }
@@ -781,9 +802,9 @@ class TileCache {
             var entries = new ArrayList<Entry>();
             long total = 0;
             for (var file : files(cacheRoot)) {
-                String name = file.getFileName();
+                var name = file.getFileName();
                 try {
-                    Entry entry = new Entry(file);
+                    var entry = new Entry(file);
                     // Half-written files older than 10 minutes were left by a crash; newer ones may still be being
                     // written.
                     if (name.endsWith(PART_SUFFIX) && now - entry.modified > 10 * 60 * 1000L) {
@@ -809,7 +830,7 @@ class TileCache {
         long removed = 0;
         if (total > limit) {
             entries.sort(Comparator.comparingLong((Entry e) -> e.modified));
-            for (Entry entry : entries) {
+            for (var entry : entries) {
                 if (total - removed <= limit * 8 / 10) {
                     break;
                 }
@@ -834,7 +855,7 @@ class TileCache {
         try (var found = dir.walk(depth)) {
             return found.filter(filter).collect(Collectors.toList());
         } catch (IOException | UncheckedIOException e) {
-            return Collections.emptyList();
+            return List.of();
         }
     }
 

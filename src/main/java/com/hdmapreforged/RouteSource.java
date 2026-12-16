@@ -1,8 +1,12 @@
 package com.hdmapreforged;
 
 import static java.util.Arrays.*;
+import static java.util.Collections.*;
 import static java.util.stream.Collectors.*;
+import static java.lang.Math.*;
+import static com.hdmapreforged.HouseSettings.*;
 import static com.hdmapreforged.Pathfinder.*;
+import static com.hdmapreforged.RouteFiles.*;
 import static com.hdmapreforged.Tiles.*;
 import static java.util.Locale.ROOT;
 import static com.hdmapreforged.PoiType.*;
@@ -121,7 +125,7 @@ final class RouteSource {
         final long minute = System.currentTimeMillis() / 60_000;
 
         final IntFunction<String> itemNames;
-        final RouteTables tables = RouteFiles.tables();
+        final RouteTables tables = tables();
 
         final Options options;
         /** As the options make them: no unlocks when levels are ignored, every item when items are. */
@@ -163,7 +167,7 @@ final class RouteSource {
                 // The place's jumps as the map version's build made them (a teleport stack's: each teleport's).
                 for (var place : poi.type == TELEPORT ? poi.members() : List.of(poi)) {
                     for (var jump : tables.places.getOrDefault(place.name, List.of())) {
-                        if (!jump.of(place) || jump.type != TELEPORT && notPlanted(place)) {
+                        if (!jump.of(place) || jump.type != TELEPORT && Planted.planted(place) && !plantedTrees.contains(place.name)) {
                             continue;
                         }
                         if (jump.type == TELEPORT) {
@@ -237,7 +241,7 @@ final class RouteSource {
             int level = options.sailing && state.sailing ? state.sailingLevel : -1;
             if (start >= 0 && isSea(start) && level < 0) {
                 // On a boat without the Sailing data: still let the route sail home.
-                level = Math.max(1, state.sailingLevel);
+                level = max(1, state.sailingLevel);
             }
             return new RouteRequest(start, target, startEdges, edges, level, state.running, nodeLimit, options.noWild);
         }
@@ -268,9 +272,9 @@ final class RouteSource {
             for (var passage : shortcuts) {
                 // Any of its ways the player meets: with a grapple, or bare-handed at a higher level.
                 for (var way : passage.ways) {
-                    Needs needs = new Needs(way[0], way[1], way[2], way[3]);
+                    var needs = new Needs(way[0], way[1], way[2], way[3]);
                     if (meets(needs)) {
-                        Edge e = passage.edge;
+                        var e = passage.edge;
                         into.add(new Edge(e.from, e.to, e.kind, e.name, null, e.cost).saying(said(null, needs)));
                         break;
                     }
@@ -301,7 +305,7 @@ final class RouteSource {
                 || distance(jump.to, state.houseExit) > PORT_RADIUS)) {
                 return;
             }
-            String name = jump.name.toLowerCase(ROOT);
+            var name = jump.name.toLowerCase(ROOT);
             boolean once = onceOnly(name, jump.group);
             if (avoids(name, jump.category) || once && options.avoid.contains(ONCE_ONLY)) {
                 return;
@@ -315,15 +319,9 @@ final class RouteSource {
                 .saying(said(TELEPORT, jump.need)).weighed(options.saving.teleport + lacking + (charged(jump.group, state) ? 1 : 0)));
         }
 
-        /** {@link #walkOut}, once per start and level. */
         int walkedOut(int start, int level) {
-            return walkOuts.computeIfAbsent((long) start << 32 | level, k -> walkOut(start, level));
-        }
-
-        /** The tile nearest on foot where the Wilderness is at most {@code level} (a teleport's limit); else -1. */
-        int walkOut(int start, int level) {
-            return Math.max(-1, flood(map, start, at -> wildernessLevel(x(at), y(at)) <= level,
-                WALK_OUT, 8));
+            return walkOuts.computeIfAbsent((long) start << 32 | level,
+                k -> max(-1, flood(map, start, at -> wildernessLevel(x(at), y(at)) <= level, WALK_OUT, 8)));
         }
 
         void transport(Jump jump, List<Edge> into) {
@@ -357,8 +355,8 @@ final class RouteSource {
                 return;
             }
             into.add(new Edge(water, land, Kind.DISEMBARK, "Dock at " + poi.name + dockLevel(poi), null, 10));
-            int needed = Math.max(1, level(poi.needs));
-            String name = t("rsBoard", poi.name);
+            int needed = max(1, level(poi.needs));
+            var name = t("rsBoard", poi.name);
             String hint = null;
             int cost = 10;
             String summon = stream(state.boatFocus).anyMatch(focus -> focus >= 1) ? boatSpell("summon boat") : null;
@@ -398,7 +396,7 @@ final class RouteSource {
 
         /** To each boat with the greater teleport focus: by the Sailing cape, a tablet or the spell, when the player can. */
         void teleportToBoat(List<Edge> into) {
-            String means = toBoat();
+            var means = toBoat();
             for (int i = 0; means != null && i < state.boats.length; i++) {
                 int land = i >= state.boatFocus.length || state.boatFocus[i] < 2 ? -1
                     : map.walkableNear(x(state.boats[i]), y(state.boats[i]), 0, 12);
@@ -454,7 +452,7 @@ final class RouteSource {
          * Draynor Elite Diary is done.
          */
         boolean carried(PoiType type, Needs needs) {
-            return state.items.has(needs.items) || type == FAIRY_RING && unlocks != null && unlocks.lumbridgeElite();
+            return state.items.has(needs.items) || type == FAIRY_RING && realUnlocks != null && realUnlocks.lumbridgeElite();
         }
 
         /** The fallback takes a teleport whose item the player lacks only as a last resort (else all of it would be red). */
@@ -483,15 +481,15 @@ final class RouteSource {
                     var out = new ArrayList<Edge>();
                     List<String> features = name.startsWith(NEXUS + ": ") ? stream(name.substring(NEXUS.length() + 2)
                         .split(", ")).map(place -> "nexus:" + place).collect(toList())
-                        : name.startsWith(NEXUS) ? List.of() : Collections.singletonList(HouseTracker.feature(name));
+                        : name.startsWith(NEXUS) ? List.of() : singletonList(HouseTracker.feature(name));
                     // A spiritual fairy tree is both: of it what the settings have (only its ring, say).
-                    if (features.contains(HouseSettings.BOTH) && !state.houseFeatures.contains(HouseSettings.BOTH)) {
-                        features = HouseSettings.PARTS;
+                    if (features.contains(BOTH) && !state.houseFeatures.contains(BOTH)) {
+                        features = PARTS;
                     }
                     // As set for the account (the panel may have taken one off); one not reachable is used from the arrival.
                     // Each of several alike (two spirit trees) from where it stands: the route takes the nearest.
-                    for (String feature : features) {
-                        if (feature != null && at.length > 0 && HouseSettings.has(state.houseFeatures, feature)) {
+                    for (var feature : features) {
+                        if (feature != null && at.length > 0 && has(state.houseFeatures, feature)) {
                             placed.add(feature);
                             ways(feature, homes, teleports, out);
                         }
@@ -508,7 +506,7 @@ final class RouteSource {
                                 Kind.STAIRS, name, null, 5));
                         }
                     }
-                    for (Edge e : out) {
+                    for (var e : out) {
                         for (int side : e.to >= 0 ? at : new int[0]) {
                             edges.add(e.withFrom(side));
                         }
@@ -516,11 +514,11 @@ final class RouteSource {
                 });
             }
             // Not seen on the plan (typed in by hand), or no plan: usable at once in the house.
-            for (String feature : state.inHouse && !state.ownHouse ? Set.<String>of() : state.houseFeatures) {
+            for (var feature : state.inHouse && !state.ownHouse ? Set.<String>of() : state.houseFeatures) {
                 // "Both" is a ring and a tree, maybe in two gardens: only a part not on the plan is used at once.
-                boolean both = feature.equals(HouseSettings.BOTH) && !placed.contains(feature);
-                for (String part : both ? HouseSettings.PARTS : List.of(feature)) {
-                    if (!HouseSettings.has(placed, part)) {
+                boolean both = feature.equals(BOTH) && !placed.contains(feature);
+                for (var part : both ? PARTS : List.of(feature)) {
+                    if (!has(placed, part)) {
                         ways(part, homes, teleports, into);
                     }
                 }
@@ -536,7 +534,7 @@ final class RouteSource {
             String[] best = null;
             int lacking = 0;
             for (var way : own("house")) {
-                Needs needs = needs(way);
+                var needs = needs(way);
                 int lack = lacking(needs);
                 // Set to land outside, the capes do so; the spell and the tablet keep an option to land inside.
                 if ((state.landsInside || !way[7].equals("outside")) && meets(needs) && (best == null || lack < lacking)
@@ -557,7 +555,7 @@ final class RouteSource {
                 }
                 return;
             }
-            for (Edge e : into) {
+            for (var e : into) {
                 if (best != null) {
                     // Both ways' ticks, and both ways' "only when it saves" weights.
                     starts.add(new Edge(Edge.ANYWHERE, e.to, Kind.HOUSE, teleport + " → " + e.name, null, 10 + e.time, HOUSE)
@@ -572,9 +570,9 @@ final class RouteSource {
 
         /** Where a feature of the house ("portal:Varrock", "box:ornate", "glory", "xeric", "fairy ring") leads, from anywhere. */
         void ways(String feature, List<Jump> homes, Map<String, Jump> teleports, List<Edge> into) {
-            int mounted = asList(HouseSettings.MOUNTED).indexOf(feature);
+            int mounted = asList(MOUNTED).indexOf(feature);
             if (feature.startsWith("portal:") || feature.startsWith("nexus:")) {
-                String place = feature.substring(feature.indexOf(':') + 1);
+                var place = feature.substring(feature.indexOf(':') + 1);
                 var teleport = portalTeleport(place, teleports);
                 if (teleport != null) {
                     // Named as the portal is ("Troll Stronghold"), not as the teleport that says where it leads.
@@ -583,15 +581,16 @@ final class RouteSource {
                         Said.NONE.withInHouse((nexus ? "Portal nexus " : "Portal ") + place), options.saving.teleport);
                 }
             } else if (feature.startsWith("box:") || mounted >= 0) {
-                var groups = mounted >= 0 ? List.of(HouseSettings.MOUNTED_GROUPS[mounted])
+                var groups = mounted >= 0 ? List.of(MOUNTED_GROUPS[mounted])
                     : list("jewellery box teleports").stream().limit(feature.equals("box:basic") ? 2
                     : feature.equals("box:ornate") ? 6 : 4).collect(toList());
-                String kind = mounted >= 0 ? MOUNTED_NAMES[mounted] : "Jewellery box: ";
+                var kind = mounted >= 0 ? MOUNTED_NAMES[mounted] : "Jewellery box: ";
                 for (var teleport : teleports.values()) {
                     if (teleport.group != null && groups.contains(teleport.group) && usable(teleport.need)) {
                         // As the game says it: the box's key and name for our place ("Jewellery box 5 Burthorpe").
-                        String place = teleport.name.substring(teleport.name.lastIndexOf(": ") + 2);
-                        String keyed = RouteFiles.tables().box.get(place.toLowerCase(ROOT));
+                        int colon = teleport.name.lastIndexOf(": ");
+                        var place = colon < 0 ? teleport.name : teleport.name.substring(colon + 2);
+                        var keyed = tables.box.get(place.toLowerCase(ROOT));
                         addHouse(into, teleport.to, kind + teleport.name, 8, Said.NONE.withInHouse(kind.replace(": ", " ")
                             + (keyed == null || mounted > 0 ? place : mounted == 0 ? keyed.substring(2) : keyed))
                             .withBoxed(keyed == null || mounted >= 0 ? null : "Jwlry box " + keyed.charAt(0)),
@@ -654,7 +653,7 @@ final class RouteSource {
          */
         List<String> bankNeeds(PoiType type, Needs needs) {
             boolean enough = state.carried == null || state.carried.has(needs.items)
-                || type == FAIRY_RING && unlocks != null && unlocks.lumbridgeElite();
+                || type == FAIRY_RING && realUnlocks != null && realUnlocks.lumbridgeElite();
             if (enough) {
                 return null;
             }
@@ -671,9 +670,9 @@ final class RouteSource {
      * requirements read must watch too, and whose items are named and kept of the bank.
      */
     static List<Needs> fixedNeeds() {
-        var needs = new ArrayList<>(RouteFiles.tables().made);
+        var needs = new ArrayList<>(tables().made);
         // And a boat spell's tablet (its eighth column), which it is cast by too.
-        for (var way : RouteFiles.tables().own) {
+        for (var way : tables().own) {
             needs.add(way.length > 7 && !way[7].isEmpty() ? new Needs(way[2], way[3] + "||" + way[7], way[4], way[5])
                 : needs(way));
         }
@@ -686,7 +685,7 @@ final class RouteSource {
      * where none.
      */
     static int booth(int stand) {
-        for (int[] row : RouteFiles.tables().banks) {
+        for (int[] row : tables().banks) {
             if (row[1] == stand && stand >= 0 && row[2] >= 0) {
                 return row[2];
             }
@@ -696,7 +695,7 @@ final class RouteSource {
 
     /** Where to stand to use the bank whose icon is at {@code icon}: by each of its booths, else the icon itself. */
     static int[] bankStands(int icon) {
-        int[] stands = stream(RouteFiles.tables().banks).filter(row -> row[0] == icon && row[1] >= 0)
+        int[] stands = stream(tables().banks).filter(row -> row[0] == icon && row[1] >= 0)
             .mapToInt(row -> row[1]).toArray();
         return stands.length > 0 ? stands : new int[]{icon};
     }
@@ -711,10 +710,8 @@ final class RouteSource {
 
     int snap(WorldPoint point, WorldPoint other) {
         long key = (long) pack(point) << 32 | pack(other) & 0xffffffffL;
-        // A spot one can stand on is where the game puts one, also in ground shut in but for the jump itself (the fairy
-        // ring BIS in the zoo's unicorn pen): only a spot on an object or a wall moves to the nearest open ground.
-        return snaps.computeIfAbsent(key, k -> walkable(point) ? pack(point) : map.walkableNear(point.getX(),
-            point.getY(), point.getPlane(), SNAP, other.getX(), other.getY(), pocket));
+        return snaps.computeIfAbsent(key, k -> walkable(point) ? pack(point)
+            : map.walkableNear(point.getX(), point.getY(), point.getPlane(), SNAP, other.getX(), other.getY(), pocket));
     }
 
     /**
@@ -725,17 +722,12 @@ final class RouteSource {
         if (group == null || !list("charged").contains(group)) {
             return false;
         }
-        String unlimited = RouteFiles.tables().unlimited.get(group);
+        var unlimited = tables().unlimited.get(group);
         return unlimited == null || !state.items.has(unlimited);
     }
 
     /** The planted spirit trees that stand grown for this account (see {@link Planted}). */
-    volatile Set<String> plantedTrees = Collections.emptySet();
-
-    /** A planted spirit tree's stop the player has no grown tree at: not travelled from or to. */
-    boolean notPlanted(Poi poi) {
-        return Planted.planted(poi) && !plantedTrees.contains(poi.name);
-    }
+    volatile Set<String> plantedTrees = Set.of();
 
     static final String TYPE = "type:";
     /** The kind of the house's teleports and its entrance, in one: "Avoid every House teleport" leaves the house out. */
@@ -765,7 +757,7 @@ final class RouteSource {
     }
 
     static int level(Needs needs) {
-        Matcher m = SAILING.matcher(needs.skills);
+        var m = SAILING.matcher(needs.skills);
         return m.find() ? Integer.parseInt(m.group(1)) : 1;
     }
 
@@ -780,7 +772,7 @@ final class RouteSource {
      * quests, varbits), short name, then a tablet's item id or whether it lands outside the house.
      */
     static List<String[]> own(String kind) {
-        return stream(RouteFiles.tables().own).filter(c -> c[0].equals(kind)).collect(toList());
+        return stream(tables().own).filter(c -> c[0].equals(kind)).collect(toList());
     }
 
     static Needs needs(String[] way) {
@@ -791,9 +783,15 @@ final class RouteSource {
      * What one step of two ways needs (the way into the house, {@code a}, and what is used there, {@code b}, whose house
      * parts it keeps): what the bank gives as one list.
      */
+    static <T> List<T> join(List<T> a, List<T> b) {
+        return a == null ? b : b == null ? a : Stream.concat(a.stream(), b.stream()).collect(toList());
+    }
+
     static Said both(Said a, Said b) {
-        Said need = a.text() == null ? b : b.text() == null ? a : a.bank != null && b.bank != null
-            ? a.withBank(Stream.concat(a.bank.stream(), b.bank.stream()).collect(toList())) : a.and(b.text());
+        var need = a.text() == null ? b : b.text() == null ? a
+            : a.bank != null && b.bank != null ? a.withBank(join(a.bank, b.bank))
+            : a.lack != null && b.lack != null ? a.withLack(a.lack + ", " + b.lack).withUnnamed(join(a.unnamed, b.unnamed))
+            : a.and(b.text());
         return b.withLack(need.lack).withBank(need.bank).withNote(need.note).withUnnamed(need.unnamed);
     }
 
@@ -804,12 +802,12 @@ final class RouteSource {
     /** A spell starting with the place's name first, else a teleport to it by name ("Stony basalt: Troll Stronghold"). */
     static Jump portalTeleport(String place, Map<String, Jump> teleports) {
         // Portal and nexus places the spellbooks name otherwise.
-        String given = place.trim().toLowerCase(ROOT), wanted = RouteFiles.tables().portalNames.getOrDefault(given, given);
+        String given = place.trim().toLowerCase(ROOT), wanted = tables().portalNames.getOrDefault(given, given);
         int bestRank = 0;
         String bestName = null;
         Jump best = null;
         for (var entry : teleports.entrySet()) {
-            String name = entry.getKey();
+            var name = entry.getKey();
             var teleport = entry.getValue();
             boolean spell = name.startsWith(wanted) && teleport.group != null && teleport.group.contains("Spellbook");
             if (!spell && !name.contains(": " + wanted)) {

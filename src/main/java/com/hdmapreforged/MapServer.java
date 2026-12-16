@@ -43,7 +43,7 @@ class MapServer {
 
     static HttpUrl url(String... segments) {
         var url = base.newBuilder().addPathSegment("v1");
-        for (String segment : segments) {
+        for (var segment : segments) {
             url.addPathSegment(segment);
         }
         return url.build();
@@ -97,7 +97,7 @@ class MapServer {
                 return new Changes(have, paths(since.getAsJsonObject(have), "changed"),
                     paths(since.getAsJsonObject(have), "removed"));
             }
-            String from = string(o, "from");
+            var from = string(o, "from");
             return isSafeVersion(from) ? new Changes(from, paths(o, "changed"), paths(o, "removed")) : null;
         }, callback, null, MAX_BODY_BYTES);
     }
@@ -106,7 +106,7 @@ class MapServer {
         var paths = new HashSet<String>();
         var list = o.get(key);
         for (var e : list != null && list.isJsonArray() ? list.getAsJsonArray() : new JsonArray()) {
-            String path = e.isJsonPrimitive() ? e.getAsString() : "";
+            var path = e.isJsonPrimitive() ? e.getAsString() : "";
             // At most 200,000 paths.
             if (TILE_PATH.matcher(path).matches() && paths.size() < 200_000) {
                 paths.add(path);
@@ -134,7 +134,7 @@ class MapServer {
     static final int MAX_PICTURE_SIDE = 1024;
 
     static String safeVersion(JsonObject versions, String which) {
-        String version = string(versions, which);
+        var version = string(versions, which);
         return isSafeVersion(version) ? version : null;
     }
 
@@ -175,7 +175,7 @@ class MapServer {
             callback.accept(fallback);
             return;
         }
-        Call download = http.newCall(request(url));
+        var download = http.newCall(request(url));
         calls.add(download);
         download.enqueue(new Callback() {
             public void onFailure(Call call, IOException e) {

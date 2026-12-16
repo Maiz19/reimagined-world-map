@@ -167,7 +167,7 @@ class IconLayer implements MapView.Overlay, MapView.HitLayer {
         if (!onView(icon, projection) || hidden(icon)) {
             return;
         }
-        BufferedImage sprite = sized(icon.element, px, view.locked(icon.poi));
+        var sprite = sized(icon.element, px, view.locked(icon.poi));
         if (sprite == null) {
             return;
         }
@@ -181,6 +181,7 @@ class IconLayer implements MapView.Overlay, MapView.HitLayer {
             var spot = PlayerMarker.circle(c.getX() + drawn * 0.35, c.getY() + drawn * 0.35, max(3, drawn * 0.18));
             g.setColor(dot);
             g.fill(spot);
+            g.setStroke(MapView.THIN);
             g.setColor(Color.BLACK);
             g.draw(spot);
         }
@@ -195,7 +196,7 @@ class IconLayer implements MapView.Overlay, MapView.HitLayer {
      * 400 new images in one frame (55 ms on an accelerated pipeline, which uploads each).
      */
     BufferedImage sized(int element, int px, boolean locked) {
-        BufferedImage sprite = GameIcons.element(element);
+        var sprite = GameIcons.element(element);
         if (sprite == null) {
             return null;
         }
@@ -208,12 +209,12 @@ class IconLayer implements MapView.Overlay, MapView.HitLayer {
         if (times == 1) {
             return sprite;
         }
-        BufferedImage cached = scaled.get(key(element, times));
+        var cached = scaled.get(key(element, times));
         if (cached != null) {
             return cached;
         }
         if (madeNow >= MADE_PER_FRAME) {
-            BufferedImage near = scaled.getOrDefault(key(element, times - 1), scaled.get(key(element, times + 1)));
+            var near = scaled.getOrDefault(key(element, times - 1), scaled.get(key(element, times + 1)));
             if (near != null || times == 2) {
                 later = true;
                 return near != null ? near : sprite;
@@ -221,7 +222,7 @@ class IconLayer implements MapView.Overlay, MapView.HitLayer {
         }
         madeNow++;
         int w = sprite.getWidth() * times, h = sprite.getHeight() * times;
-        BufferedImage out = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB);
+        var out = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB);
         var g = out.createGraphics();
         g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR);
         g.drawImage(sprite, 0, 0, w, h, null);
@@ -264,7 +265,6 @@ class IconLayer implements MapView.Overlay, MapView.HitLayer {
     /** Its kind hidden in the Icons panel, a finished quest's start hidden, or (Only what I can use) one not usable. */
     boolean hidden(Icon icon) {
         return view.iconsOff.contains(icon.toggle) || view.filter.hideCompleted && quest(icon) == Color.GREEN
-            // As our icons: also shown where what stands at the same place is usable (a teleport landing there).
             || view.filter.onlyUsable && !view.usable(icon.poi, true)
                 && icon.poi.nearby().stream().noneMatch(near -> view.usable(near, true));
     }
@@ -355,8 +355,8 @@ class IconLayer implements MapView.Overlay, MapView.HitLayer {
 
     /** Draws the game's sprites once read from the client; then rings the hovered and selected. */
     public void paint(Graphics2D g, MapView projection) {
-        var ofSelected = byPoi.getOrDefault(view.selected(), Collections.emptyList());
-        var ringed = new ArrayList<>(byPoi.getOrDefault(view.hovered(), Collections.emptyList()));
+        var ofSelected = byPoi.getOrDefault(view.selected(), List.of());
+        var ringed = new ArrayList<>(byPoi.getOrDefault(view.hovered(), List.of()));
         // The selected's last, on top. A passage's is the game's icon for it, which may be the one hovered.
         ringed.removeAll(ofSelected);
         ringed.addAll(ofSelected);

@@ -8,6 +8,8 @@ import static com.hdmapreforged.MapConfig.*;
 
 import com.google.gson.*;
 import com.google.inject.Provides;
+import java.awt.Dimension;
+import java.awt.GraphicsEnvironment;
 import java.awt.event.*;
 import java.io.*;
 import java.util.*;
@@ -16,6 +18,7 @@ import java.util.concurrent.atomic.*;
 import java.util.function.*;
 import java.util.stream.*;
 import javax.inject.*;
+import javax.swing.*;
 import javax.swing.Timer;
 import lombok.extern.slf4j.*;
 import net.runelite.api.*;
@@ -114,8 +117,8 @@ public class HdMapReforgedPlugin extends Plugin {
     /** Since the login screen: the next LOGGED_IN is a login, not the end of a loading screen or a world hop. */
     volatile boolean loggedOut = true;
     MapServer server;
-    MapScreen screen, fullScreen;
-    BigWindow fullMap;
+    volatile MapScreen screen, fullScreen;
+    volatile BigWindow fullMap;
     IconLayer[] gameIcons = new IconLayer[0];
     final HotkeyListener mapKey = new HotkeyListener(() -> config.openMapKey()) {
         public void keyPressed(KeyEvent e) {
@@ -135,7 +138,7 @@ public class HdMapReforgedPlugin extends Plugin {
     class Escape extends KeyAdapter implements KeyListener {
         public void keyPressed(KeyEvent e) {
             var open = fullMap;
-            if (e.getKeyCode() == KeyEvent.VK_ESCAPE && open != null && open.isOpen()) {
+            if (e.getKeyCode() == KeyEvent.VK_ESCAPE && open != null && open.isOpen() && !BigWindow.menuOpen()) {
                 e.consume();
                 invokeLater(open::close);
             }
@@ -147,7 +150,7 @@ public class HdMapReforgedPlugin extends Plugin {
         }
     }
     MapPanel panel;
-    MapWindow window;
+    JFrame window;
     NavigationButton button;
     WorldPoint lastPlayer;
     boolean atHome;
@@ -228,7 +231,7 @@ public class HdMapReforgedPlugin extends Plugin {
         gameIcons = new IconLayer[]{gameIconLayer(screen), gameIconLayer(fullScreen)};
         clientThread.invoke(this::checkGrave);
         var pictures = new NpcImages((id, done) -> {
-            String version = tiles.version;
+            var version = tiles.version;
             serverCache.bytes("npcs", version, id + ".png", fetch -> server.npcPictureBytes(version, id, fetch),
                 bytes -> {
                     var image = decode(bytes);
@@ -306,23 +309,39 @@ public class HdMapReforgedPlugin extends Plugin {
         PoiIcons.load = (id, done) -> { };
         PoiIcons.loaded = () -> { };
         party.stop();
-        route.stop();
+        if (route != null) {
+            route.stop();
+        }
         if (button != null) {
             clientToolbar.removeNavigation(button);
         }
-        dock();
         keyManager.unregisterKeyListener(escape);
         keyManager.unregisterKeyListener(mapKey);
-        if (fullMap != null) {
-            fullMap.dispose();
-        }
         dataGeneration.incrementAndGet();
-        if (screen != null) {
-            screen.stop();
-        }
-        if (fullScreen != null) {
-            fullScreen.stop();
-        }
+        var w = fullMap;
+        var s = screen;
+        var f = fullScreen;
+        var p = panel;
+        screen = fullScreen = null;
+        gameIcons = new IconLayer[0];
+        fullMap = null;
+        panel = null;
+        button = null;
+        invokeLater(() -> {
+            dock();
+            if (w != null) {
+                w.dispose();
+            }
+            if (s != null) {
+                s.stop();
+            }
+            if (f != null) {
+                f.stop();
+            }
+            if (p != null) {
+                p.stop();
+            }
+        });
         for (var pool : new ExecutorService[]{io, dataIo}) {
             if (pool != null) {
                 pool.shutdownNow();
@@ -344,22 +363,15 @@ public class HdMapReforgedPlugin extends Plugin {
         worldVersion = null;
         currentVersion = null;
         RouteFiles.clear();
-        screen = null;
-        gameIcons = new IconLayer[0];
-        fullScreen = null;
-        fullMap = null;
-        if (panel != null) {
-            panel.stop();
-        }
-        panel = null;
-        button = null;
     }
 
     void screens(Consumer<MapScreen> change) {
         invokeLater(() -> {
-            if (screen != null) {
-                change.accept(screen);
-                change.accept(fullScreen);
+            var s = screen;
+            var f = fullScreen;
+            if (s != null && f != null) {
+                change.accept(s);
+                change.accept(f);
             }
         });
     }
@@ -533,7 +545,7 @@ public class HdMapReforgedPlugin extends Plugin {
 
     /** Whether a modal interface open now (not the chat, the side panels or the game view) has a key handler. */
     boolean modalTakesKeys() {
-        for (WidgetNode node : client.getComponentTable()) {
+        for (var node : client.getComponentTable()) {
             if (node.getModalMode() == WidgetModalMode.NON_MODAL) {
                 continue;
             }
@@ -664,12 +676,7 @@ public class HdMapReforgedPlugin extends Plugin {
     }
 
     void showGrave(WorldPoint at) {
-        invokeLater(() -> {
-            if (screen != null) {
-                screen.view.setGrave(at);
-                fullScreen.view.setGrave(at);
-            }
-        });
+        screens(s -> s.view.setGrave(at));
     }
 
     /** HD World Markers drops every plugin's tiles on a profile change, as on a logout: the route's are sent again. */
@@ -678,14 +685,15 @@ public class HdMapReforgedPlugin extends Plugin {
         route.tileMarkersCleared();
         // What is read only when made: the big map's place, the custom routes and an open Icons panel.
         invokeLater(() -> {
-            if (fullMap != null) {
-                fullMap.restore(config.fullMapBounds());
+            var fm = fullMap;
+            if (fm != null) {
+                fm.restore(config.fullMapBounds());
                 route.redoTours();
-                for (var s : new MapScreen[]{screen, fullScreen}) {
-                    if (s.iconsShown) {
-                        s.showIcons(true);
-                    }
-                }
+            }
+        });
+        screens(s -> {
+            if (s.iconsFloat.isVisible()) {
+                s.showIcons(true);
             }
         });
     }
@@ -759,6 +767,7 @@ public class HdMapReforgedPlugin extends Plugin {
             case "hideCompletedQuests":
             case "markLocked":
             case "onlyUsable":
+            case "iconSize":
                 // Their boxes on the other map's Icons panel (and on both after a profile switch).
                 screens(s -> s.icons.changed.run());
                 break;
@@ -788,13 +797,15 @@ public class HdMapReforgedPlugin extends Plugin {
     }
 
     void refreshLater() {
-        invokeLater(this::refresh);
+        screens(s -> s.view.repaint());
     }
 
     void refresh() {
-        if (screen != null) {
-            screen.view.repaint();
-            fullScreen.view.repaint();
+        var s = screen;
+        var f = fullScreen;
+        if (s != null && f != null) {
+            s.view.repaint();
+            f.view.repaint();
         }
     }
 
@@ -874,7 +885,7 @@ public class HdMapReforgedPlugin extends Plugin {
         if (version == null || started != life.get() || version.equals(worldVersion)) {
             return;
         }
-        String file = WorldData.FILE + ".json";
+        var file = WorldData.FILE + ".json";
         serverCache.bytes("data", version, file, fetch -> server.data(version, WorldData.FILE, fetch), bytes -> runData(() -> {
                 var read = bytes == null ? null : WorldData.parse(gson, bytes);
                 if (started != life.get()) {
@@ -933,18 +944,18 @@ public class HdMapReforgedPlugin extends Plugin {
             if (zip != null) {
                 try {
                     var unzipped = RouteFiles.unzip(zip);
-                    maps = BaseMaps.parse(gson, MapServer.text(unzipped.get("maps.json")));
+                    maps = BaseMaps.parse(gson, text(unzipped.get("maps.json")));
                     // The planner's passages and tables: a route.zip made before them would plan with no stairs or caves.
                     Objects.requireNonNull(unzipped.get("passages.tsv"));
                     Objects.requireNonNull(maps.byId(BaseMap.SURFACE));
                     var read = RouteFiles.tables(gson, unzipped);
-                    maps.regions = Objects.requireNonNull(gson.fromJson(MapServer.text(unzipped.get("regions.json")), RegionTable.class));
+                    maps.regions = Objects.requireNonNull(gson.fromJson(text(unzipped.get("regions.json")), RegionTable.class));
                     maps.version = version;
                     // Its icons are drawn where its world map moves put them: its tables for this thread's read alone,
                     // the version shown keeps its own for the planner and the screens until this one is shown.
                     RouteFiles.READING.set(read);
                     try {
-                        data = MapData.read(gson, MapServer.text(unzipped.get("places.json")), maps, version);
+                        data = MapData.read(gson, text(unzipped.get("places.json")), maps, version);
                     } finally {
                         RouteFiles.READING.remove();
                     }
@@ -1007,7 +1018,10 @@ public class HdMapReforgedPlugin extends Plugin {
     }
 
     /** Runs {@code task} on the data thread after {@code delayMs} unless the plugin stopped meanwhile. */
-    void retryLater(int started, long delayMs, Runnable task) {
+    synchronized void retryLater(int started, long delayMs, Runnable task) {
+        if (started != life.get()) {
+            return;
+        }
         var timer = new Timer((int) delayMs, e -> runData(() -> {
             if (started == life.get()) {
                 task.run();
@@ -1019,7 +1033,7 @@ public class HdMapReforgedPlugin extends Plugin {
     }
 
     /** The waiting request becomes {@code next}; the one before is stopped. */
-    void retry(Timer next) {
+    synchronized void retry(Timer next) {
         var previous = retry;
         retry = next;
         if (previous != null) {
@@ -1030,7 +1044,7 @@ public class HdMapReforgedPlugin extends Plugin {
     void switchVersion(String version, BaseMaps maps, MapData data, Map<String, byte[]> routeFiles, RouteTables tables,
         int started) {
         var cache = tiles;
-        String current = cache.version;
+        var current = cache.version;
         if (current != null && !current.equals(version)) {
             // The tiles of the version in use carry over, but for those the server says changed.
             // On the data thread: the upgrade may remove many files, too long for OkHttp's shared callback threads.
@@ -1111,8 +1125,23 @@ public class HdMapReforgedPlugin extends Plugin {
             dock();
             return;
         }
-        window = new MapWindow(screen, this::dock);
-        window.setVisible(true);
+        var w = new JFrame("Reimagined World Map");
+        w.setIconImage(PoiIcons.icon(16, "NAVIGATION"));
+        w.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
+        screen.layOut();
+        w.setContentPane(screen);
+        w.setMinimumSize(new Dimension(480, 360));
+        var room = GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds();
+        w.setSize(Math.min(1280, room.width), Math.min(820, room.height));
+        w.setLocationByPlatform(true);
+        w.addWindowListener(new WindowAdapter() {
+            public void windowClosed(WindowEvent e) {
+                dock();
+            }
+        });
+        window = w;
+        w.setVisible(true);
+        screen.opened();
     }
 
     void dock() {

@@ -22,23 +22,23 @@ final class RoutePanels {
     static final Color SEA = new Color(64, 200, 255), NOTE = new Color(255, 190, 120);
 
     static JComponent nowBox(Route left, int width, Color walk, Color jump) {
-        JPanel box = edgeBox(walk);
+        var box = edgeBox(walk);
         // The text's width inside the border, with room to spare as label leaves it.
         int inner = Math.max(80, width - 47);
         box.add(text("Now", LIGHT_GRAY_COLOR, PLAIN, 0, inner));
-        Step now = left.steps.get(0);
-        JLabel doing = text(saying(left, now, false, false), color(now, walk, jump), BOLD, 3, inner);
+        var now = left.steps.get(0);
+        var doing = text(saying(left, now, false, false), color(now, walk, jump), BOLD, 3, inner);
         box.add(doing);
         // Hidden while the step has none: a walk's obstacles drop out as they are passed (updateNow).
-        JLabel detail = text(nowDetail(now), LIGHT_GRAY_COLOR, PLAIN, 0, inner);
+        var detail = text(nowDetail(now), LIGHT_GRAY_COLOR, PLAIN, 0, inner);
         detail.setVisible(!nowDetail(now).isEmpty());
         box.add(detail);
         for (int i = 1; i < Math.min(3, left.steps.size()); i++) {
-            Step then = left.steps.get(i);
+            var then = left.steps.get(i);
             add(box, 4, text((i == 1 ? "Then: " : "After that: ") + saying(left, then, false, false), color(then, walk, jump),
                 PLAIN, 0, inner));
         }
-        JLabel remaining = text(duration(left) + " left", LIGHT_GRAY_COLOR, PLAIN, 0, inner);
+        var remaining = text(duration(left) + " left", LIGHT_GRAY_COLOR, PLAIN, 0, inner);
         add(box, 4, remaining);
         var wrapped = wrapped(box, 8);
         // What changes as the player walks (updateNow).
@@ -54,7 +54,7 @@ final class RoutePanels {
      * is for under it, then how much sooner.
      */
     static JComponent tipBox(List<String[]> bring, String sooner, int width) {
-        JPanel box = edgeBox(NOTE);
+        var box = edgeBox(NOTE);
         int inner = Math.max(80, width - 47);
         box.add(text(t("rpBring"), NOTE, PLAIN, 0, inner));
         for (var thing : bring) {
@@ -67,7 +67,7 @@ final class RoutePanels {
 
     /** A box like {@link #nowBox}/{@link #tipBox}: dark background, a coloured left edge. */
     static JPanel edgeBox(Color edge) {
-        JPanel box = column();
+        var box = column();
         box.setOpaque(true);
         box.setBackground(DARK_GRAY_COLOR);
         box.setBorder(createCompoundBorder(createMatteBorder(0, 3, 0, 0, edge), createEmptyBorder(6, 8, 6, 6)));
@@ -76,7 +76,7 @@ final class RoutePanels {
 
     /** {@code box} sized to its content, with the gap the route panels put after a box like this. */
     static JComponent wrapped(JComponent box, int gap) {
-        JPanel spaced = column();
+        var spaced = column();
         spaced.add(capped(box));
         spaced.add(Box.createVerticalStrut(gap));
         return spaced;
@@ -90,7 +90,7 @@ final class RoutePanels {
     /** A tick of walking: only the texts of {@link #nowBox} that change are set again. */
     static void updateNow(JComponent box, Route left) {
         int inner = (Integer) box.getClientProperty("width");
-        Step now = left.steps.get(0);
+        var now = left.steps.get(0);
         setText((JLabel) box.getClientProperty("doing"), saying(left, now, false, false), inner);
         var detail = (JLabel) box.getClientProperty("detail");
         setText(detail, nowDetail(now), inner);
@@ -101,9 +101,8 @@ final class RoutePanels {
     /** The step list: title, notes, steps (click to see on the map) and "Clear path". */
     static JComponent panel(Route route, int target, String status, int width, Consumer<WorldPoint> focus,
         Runnable clear, RouteFeature actions, Color walk, Color jump, int done) {
-        JPanel panel = bordered();
-        panel.add(label("Route" + (Tiles.z(target) > 0 ? " (floor " + Tiles.z(target) + ")" : ""), width,
-            BOLD, Color.WHITE));
+        var panel = bordered();
+        panel.add(label("Route" + (Tiles.z(target) > 0 ? " (floor " + Tiles.z(target) + ")" : ""), width, BOLD, Color.WHITE));
         if (route == null) {
             panel.add(label(status != null ? status : "Searching…", width, LIGHT_GRAY_COLOR));
         } else {
@@ -122,16 +121,16 @@ final class RoutePanels {
                 panel.add(label(duration(route) + (route.outcome == Outcome.NEAREST
                     ? t("rpEnds") : ""), width, LIGHT_GRAY_COLOR));
             }
-            String bring = RouteText.bring(route);
+            var bring = bring(route);
             if (bring != null) {
                 // Vines, jungle and webs do not stop the route: what to take along.
                 panel.add(label("Bring: " + bring, width, new Color(150, 220, 150)));
             }
             int number = 1;
             boolean unsure = false;
-            for (Step step : route.steps) {
+            for (var step : route.steps) {
                 boolean lacking = unreachable && lacks(step), cannot = blocked >= 0 && number - 1 >= blocked;
-                String detail = lacking ? "Needs " + step.said.lack : step.detail;
+                var detail = lacking ? "Needs " + step.said.lack : step.detail;
                 if (!lacking && unsure(detail)) {
                     unsure = true; // said once under the steps
                     detail = null;
@@ -140,7 +139,7 @@ final class RoutePanels {
                 boolean leads = step.isJump() && !Tiles.isSea(step.last()) && step.first() != step.last();
                 int point = leads ? step.last() : step.first();
                 // The colour before the text: set after it, an HTML button parses its text again.
-                JButton row = flat("", leads ? t("showLeads") : "Show on the map",
+                var row = flat("", leads ? t("showLeads") : "Show on the map",
                     () -> focus.accept(worldPoint(point)));
                 row.setForeground(number - 1 < done ? MEDIUM_GRAY_COLOR : cannot ? CANNOT : color(step, walk, jump));
                 row.setText("<html><body style='width:" + Math.max(80, width - 40) + "px'>" + number++ + ". "
@@ -156,20 +155,20 @@ final class RoutePanels {
                     panel.add(row);
                     continue;
                 }
-                JPanel line = SearchResults.panel(new BorderLayout());
+                var line = SearchResults.panel(new BorderLayout());
                 line.add(row, BorderLayout.CENTER);
-                JButton more = new JButton("⋯");
+                var more = new JButton("⋯");
                 more.setFocusable(false);
                 more.setMargin(new Insets(0, 4, 0, 4));
                 more.setToolTipText(t("rpLeave"));
                 String name = step.name, category = step.category;
                 more.addActionListener(a -> {
                     var menu = new JPopupMenu();
-                    String running = actions.runningTour();
+                    var running = actions.runningTour();
                     // With a custom route running: saved with it, left out whenever it runs.
                     Consumer<String> leave = running != null ? actions::avoidInRoute : actions::avoid;
-                    String verb = running != null ? "Leave" : "Avoid";
-                    String scope = running != null ? " out of \"" + running + "\"" : " for this route";
+                    var verb = running != null ? "Leave" : "Avoid";
+                    var scope = running != null ? " out of \"" + running + "\"" : " for this route";
                     item(menu, verb + scope, () -> leave.accept(name));
                     if (category != null) {
                         item(menu, verb + " every " + category + scope, () -> leave.accept(RouteSource.TYPE + category));
@@ -194,15 +193,16 @@ final class RoutePanels {
                 add(panel, 4, label(t("unsure"), width, MEDIUM_GRAY_COLOR));
             }
         }
-        if (actions != null && !actions.neverUsed().isEmpty()) {
+        var never = actions == null ? List.<String>of() : actions.neverUsed();
+        if (!never.isEmpty()) {
             add(panel, 6, label("Never used:", width, BOLD, LIGHT_GRAY_COLOR));
-            for (String never : actions.neverUsed()) {
-                JButton allow = flat("✕  " + Tour.describe(never), "Use it again", () -> actions.allow(never));
+            for (var n : never) {
+                JButton allow = flat("✕  " + Tour.describe(n), "Use it again", () -> actions.allow(n));
                 allow.setForeground(LIGHT_GRAY_COLOR);
                 panel.add(allow);
             }
         }
-        JButton clearButton = button("Clear path", clear);
+        var clearButton = button("Clear path", clear);
         clearButton.setAlignmentX(0);
         clearButton.setToolTipText(t("rpClear"));
         add(panel, 4, clearButton);
@@ -211,7 +211,7 @@ final class RoutePanels {
 
     /** A sidebar section's column, with the route panels' space above and below. */
     static JPanel bordered() {
-        JPanel panel = column();
+        var panel = column();
         panel.setBorder(createEmptyBorder(4, 0, 4, 0));
         return panel;
     }

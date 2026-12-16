@@ -46,7 +46,7 @@ final class Tiles {
         if (xyz.length != 3) {
             return -1;
         }
-        for (String part : xyz) {
+        for (var part : xyz) {
             // Too many digits: not a tile (and no overflow).
 
             if (part.isEmpty() || part.length() > 5 || !part.chars().allMatch(Character::isDigit)) {

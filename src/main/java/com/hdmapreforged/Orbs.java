@@ -1,10 +1,13 @@
 package com.hdmapreforged;
 
+import static java.lang.Math.*;
+import static net.runelite.api.gameval.SpriteID.OrbFiller.*;
+import static net.runelite.api.gameval.SpriteID.OrbFrame.*;
+
 import java.awt.*;
 import java.awt.image.*;
 import java.util.function.*;
 import lombok.*;
-import net.runelite.api.gameval.*;
 import net.runelite.client.ui.*;
 import net.runelite.api.gameval.SpriteID.*;
 
@@ -25,14 +28,13 @@ class Orbs {
         final Color plain;
     }
 
-    static final int[] SPRITES = {SpriteID.OrbFrame.FRAME, OrbFiller.EMPTY, OrbFiller.HITPOINTS,
-        OrbFiller.PRAYER, OrbFiller.RUN, OrbFiller.SPECIAL, OrbIcon.HITPOINTS,
-        OrbIcon.PRAYER, OrbIcon.RUN, OrbIcon.SPECIAL};
+    static final int[] SPRITES = {FRAME, EMPTY, HITPOINTS, PRAYER, RUN, SPECIAL,
+        OrbIcon.HITPOINTS, OrbIcon.PRAYER, OrbIcon.RUN, OrbIcon.SPECIAL};
 
     /** A negative {@code value} is unknown (empty, a dash); {@code sprites} returns null while loading. */
     static void paint(Graphics2D g, int x, int y, Kind kind, int value, int max, IntFunction<BufferedImage> sprites) {
-        double left = value < 0 || max <= 0 ? 0 : Math.max(0, Math.min(1, value / (double) max));
-        BufferedImage frame = sprites.apply(SpriteID.OrbFrame.FRAME), icon = sprites.apply(kind.icon);
+        double left = value < 0 || max <= 0 ? 0 : max(0, min(1, value / (double) max));
+        BufferedImage frame = sprites.apply(FRAME), icon = sprites.apply(kind.icon);
         if (frame != null) {
             g.drawImage(frame, x, y, null);
         } else {
@@ -41,8 +43,8 @@ class Orbs {
             g.fillOval(x + ORB_X - 3, y + ORB_Y - 3, ORB + 6, ORB + 6);
         }
         int ox = x + ORB_X, oy = y + ORB_Y;
-        orb(g, sprites.apply(OrbFiller.EMPTY), ox, oy, new Color(20, 20, 20));
-        int filled = (int) Math.round(ORB * left);
+        orb(g, sprites.apply(EMPTY), ox, oy, new Color(20, 20, 20));
+        int filled = (int) round(ORB * left);
         Shape clip = g.getClip();
         g.clipRect(ox, oy + ORB - filled, ORB, filled);
         orb(g, sprites.apply(kind.filler), ox, oy, kind.plain);
@@ -50,7 +52,7 @@ class Orbs {
         if (icon != null) {
             g.drawImage(icon, ox + (ORB - icon.getWidth()) / 2, oy + (ORB - icon.getHeight()) / 2, null);
         }
-        String text = value < 0 ? "–" : String.valueOf(value);
+        var text = value < 0 ? "–" : String.valueOf(value);
         g.setFont(FontManager.getRunescapeSmallFont());
         var metrics = g.getFontMetrics();
         int tx = x + 15 - metrics.stringWidth(text) / 2, ty = y + 26;
@@ -69,9 +71,9 @@ class Orbs {
 
     /** Green when full, through yellow, to red when empty. */
     static Color color(double left) {
-        double f = Math.max(0, Math.min(1, left));
-        int red = f > 0.5 ? (int) Math.round(255 * (1 - f) * 2) : 255;
-        int green = f > 0.5 ? 255 : (int) Math.round(255 * f * 2);
+        double f = max(0, min(1, left));
+        int red = f > 0.5 ? (int) round(255 * (1 - f) * 2) : 255;
+        int green = f > 0.5 ? 255 : (int) round(255 * f * 2);
         return new Color(red, green, 0);
     }
 }

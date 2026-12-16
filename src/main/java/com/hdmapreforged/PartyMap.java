@@ -5,7 +5,12 @@ import static com.hdmapreforged.FriendsWidget.*;
 import static com.hdmapreforged.MapConfig.*;
 import static com.hdmapreforged.HdMapPartyState.*;
 import static com.hdmapreforged.PoiType.t;
+import static java.lang.Math.*;
 import static java.lang.System.*;
+import static java.util.Collections.*;
+import static javax.swing.JOptionPane.*;
+import static javax.swing.SwingUtilities.*;
+import static net.runelite.api.GameState.*;
 
 import java.awt.*;
 import java.awt.Point;
@@ -41,6 +46,7 @@ import net.runelite.client.util.*;
  */
 @RequiredArgsConstructor(onConstructor_ = @Inject)
 public class PartyMap {
+    static final Skill[] SKILL_VALUES = Skill.values();
     static final String LAST_KEY = "partyLast";
     static final List<Class<? extends WebsocketMessage>> MESSAGES =
         List.of(HdMapPartyLocation.class, HdMapPartyState.class, HdMapPartyDrop.class, HdMapPartyFoe.class);
@@ -60,8 +66,6 @@ public class PartyMap {
     final PartyMembers members = new PartyMembers();
     final Throttle throttle = new Throttle();
     final PartyOverlay overlay = new PartyOverlay(this);
-    /** The overlay's on a map without its party list (each list has its own): repaints the views while drops rise. */
-    final PartyOverlay.Ticker ticker = new PartyOverlay.Ticker(this::repaint);
     /**
      * Each view's party list; Swing thread only. The plugin makes its views anew at each start, so a stop leaves them
      * as they are.
@@ -79,8 +83,8 @@ public class PartyMap {
 
     volatile boolean gearChanged = true;
     /** The members as last read without a clash with the websocket thread. */
-    volatile List<PartyMembers.Marker> lastGroup = Collections.emptyList();
-    final Map<Long, BufferedImage> itemImages = new ConcurrentHashMap<>();
+    volatile List<PartyMembers.Marker> lastGroup = List.of();
+    final Map<Long, BufferedImage> itemImages = synchronizedMap(new LruMap<>(16, 512));
 
     void start(MapView... maps) {
         // A message the websocket thread was handing over as we stopped can have come in after the clear.
@@ -100,8 +104,8 @@ public class PartyMap {
                 repaint();
             });
         }
-        outSince = client.getGameState() == GameState.LOGGED_IN ? null : currentTimeMillis();
-        SwingUtilities.invokeLater(() -> {
+        outSince = client.getGameState() == LOGGED_IN ? null : currentTimeMillis();
+        invokeLater(() -> {
             for (var view : maps) {
                 var widget = new FriendsWidget(this, view, new MemberPages(this), view::repaint);
                 view.addOverlay(overlay);
@@ -156,11 +160,11 @@ public class PartyMap {
             sendOffline();
         } catch (RuntimeException e) {
         }
-        // Again after any tick the client thread is in, as unshare(): a location that tick sent is taken back.
-        sendOfflineLater();
-        if (config.partyShareGear()) {
-            unshare();
-        }
+        // Again after any tick the client thread is in, as unshare(): a location that tick sent is taken back,
+        // before leaving any party we rejoined.
+        boolean dropGear = config.partyShareGear();
+        var code = joinedCode;
+        joinedCode = null;
         fresh.set(true);
         sidebarNews = null;
         eventBus.unregister(this);
@@ -169,18 +173,26 @@ public class PartyMap {
         throttle.reset();
         itemImages.clear();
         sprites.clear();
-        SwingUtilities.invokeLater(() -> {
+        lastGroup = List.of();
+        clientThread.invokeLater(() -> {
+            try {
+                sendOffline();
+            } catch (RuntimeException e) {
+            }
+            if (dropGear && party.isInParty()) {
+                party.send(unshared());
+            }
+            if (leaveOnShutdown(code, party.getPartyPassphrase())) {
+                invokeLater(() -> party.changeParty(null));
+            }
+        });
+        invokeLater(() -> {
             if (idleCheck != null) {
                 idleCheck.stop();
                 idleCheck = null;
             }
             widgets.values().forEach(widget -> widget.ticker.stop());
             widgets.clear();
-            ticker.stop();
-            if (leaveOnShutdown(joinedCode, party.getPartyPassphrase())) {
-                party.changeParty(null);
-            }
-            joinedCode = null;
         });
     }
 
@@ -211,8 +223,13 @@ public class PartyMap {
     final Map<Integer, BufferedImage> sprites = new ConcurrentHashMap<>();
     /** The sidebar's and the map's pictures of what members share. */
     BufferedImage skill(int ordinal) {
-        var skills = Skill.values();
-        return ordinal < 0 || ordinal >= Math.min(SKILLS, skills.length) ? null : skillIcons.getSkillImage(skills[ordinal], true);
+        return ordinal < 0 || ordinal >= min(SKILLS, SKILL_VALUES.length) ? null
+            : skillIcons.getSkillImage(SKILL_VALUES[ordinal], true);
+    }
+
+    boolean otherWorld(int world) {
+        int mine = myWorld;
+        return world > 0 && mine > 0 && world != mine;
     }
 
     BufferedImage sprite(int id) {
@@ -221,7 +238,6 @@ public class PartyMap {
 
     /** The sidebar's party list. */
     List<PartyMembers.Marker> rows() {
-        // Whether the map draws them or not: the list says where they are.
         return FriendsWidget.rows(members.markers(currentTimeMillis()), groupMembers());
     }
 
@@ -257,7 +273,7 @@ public class PartyMap {
         for (var member : all) {
             if (member != null && member.getMemberId() != me) {
                 // RuneLite names a member "<unknown>" until they log in and send their name.
-                String name = member.getDisplayName();
+                var name = member.getDisplayName();
                 list.add(new PartyMembers.Marker(member.getMemberId(),
                     name == null || name.startsWith("<") ? null : PartyMembers.clean(name), null, 0, null, 0, 1f, false));
             }
@@ -267,7 +283,7 @@ public class PartyMap {
     }
 
     List<PartyMembers.Marker> markers() {
-        return config.partyShowMembers() ? members.markers(currentTimeMillis()) : Collections.emptyList();
+        return config.partyShowMembers() ? members.markers(currentTimeMillis()) : List.of();
     }
 
     void tick(WorldPoint location, boolean house, int tick) {
@@ -302,9 +318,9 @@ public class PartyMap {
     @Subscribe
     public void onGameStateChanged(GameStateChanged event) {
         var state = event.getGameState();
-        if (state == GameState.LOGGED_IN) {
+        if (state == LOGGED_IN) {
             outSince = null;
-        } else if (state == GameState.LOGIN_SCREEN) {
+        } else if (state == LOGIN_SCREEN) {
             if (outSince == null) {
                 outSince = currentTimeMillis();
             }
@@ -313,7 +329,7 @@ public class PartyMap {
             sendOffline();
             throttle.reset();
             myWorld = 0;
-        } else if (state == GameState.HOPPING) {
+        } else if (state == HOPPING) {
             // The same tile on another world: sent at once, not only with the next heartbeat.
             throttle.force();
         }
@@ -326,33 +342,24 @@ public class PartyMap {
         sentOnline = false;
     }
 
-    /**
-     * The offline on the client thread, after any tick it is in (a location that tick sends goes before it); sentOnline
-     * says whether a location went out at all.
-     */
-    void sendOfflineLater() {
-        clientThread.invokeLater(() -> {
-            try {
-                sendOffline();
-            } catch (RuntimeException e) {
-            }
-        });
-    }
-
     @Subscribe
     public void onConfigChanged(ConfigChanged event) {
         if (!GROUP.equals(event.getGroup()) || !event.getKey().startsWith("party")) {
             return;
         }
         if ("partyShareLocation".equals(event.getKey()) && !config.partyShareLocation()) {
-            sendOfflineLater();
+            clientThread.invokeLater(this::sendOffline);
         }
         if ("partyShareGear".equals(event.getKey()) && party.isInParty()) {
             // Off: the party drops what it showed; on again: a fresh whole one, at the next tick.
             fresh.set(true);
             gearChanged = true;
             if (!config.partyShareGear()) {
-                unshare();
+                clientThread.invokeLater(() -> {
+                    if (party.isInParty()) {
+                        party.send(unshared());
+                    }
+                });
             }
         }
         throttle.force();
@@ -442,17 +449,15 @@ public class PartyMap {
             return;
         }
         var valuable = new ArrayList<HdMapPartyDrop>();
-        for (ItemStack stack : items) {
-            long value = itemManager.getItemPriceWithSource(stack.getId(), false) * stack.getQuantity();
+        for (var stack : items) {
+            long value = max(0L, (long) itemManager.getItemPriceWithSource(stack.getId(), false) * stack.getQuantity());
             boolean untradeable = untradeables && !tradeable(stack.getId());
-            // A lower value saved before the setting had its minimum still reads back as it was.
-            if (value >= Math.max(MIN_DROP_VALUE, config.partyDropValue()) || untradeable) {
+            if (value >= max(MIN_DROP_VALUE, config.partyDropValue()) || untradeable) {
                 valuable.add(new HdMapPartyDrop(stack.getId(), stack.getQuantity(), value, untradeable));
             }
         }
-        // Only the best few, as the receivers order them (PartyMembers.BEST: untradeables first); the map shows no more.
         valuable.sort(Comparator.comparing((HdMapPartyDrop d) -> !d.untradeable()).thenComparingLong(d -> -d.value()));
-        for (var drop : valuable.subList(0, Math.min(valuable.size(), MAX_DROPS_PER_LOOT))) {
+        for (var drop : valuable.subList(0, min(valuable.size(), MAX_DROPS_PER_LOOT))) {
             party.send(drop);
         }
     }
@@ -471,7 +476,7 @@ public class PartyMap {
         var player = client.getLocalPlayer();
         var target = player == null ? null : player.getInteracting();
         NPC npc = target instanceof NPC && ((NPC) target).getCombatLevel() > 0 ? (NPC) target : null;
-        String foe = npc == null ? "" : npc.getId() + "|" + npc.getName() + "|" + npc.getHealthRatio() + "|"
+        var foe = npc == null ? "" : npc.getId() + "|" + npc.getName() + "|" + npc.getHealthRatio() + "|"
             + npc.getHealthScale();
         if (foe.equals(sentFoe) && (npc == null || tick - foeTick < FOE_TICKS)) {
             return;
@@ -499,9 +504,9 @@ public class PartyMap {
         // Only items the game has, valued by our own prices; not once stopped (it would outlive the clear).
         clientThread.invoke(() -> {
             if (item < client.getItemCount() && running) {
-                long value = itemManager.getItemPriceWithSource(item, false) * message.quantity();
+                long value = max(0L, (long) itemManager.getItemPriceWithSource(item, false) * message.quantity());
                 // Its name for the session page's hover; an untradeable one shows by name, as it has no price.
-                String named = itemManager.getItemComposition(item).getName();
+                var named = itemManager.getItemComposition(item).getName();
                 if (itemNames.size() > 512) {
                     itemNames.clear();
                 }
@@ -520,24 +525,14 @@ public class PartyMap {
     /** The next one goes whole: for a newcomer; and fresh, as after a start or a login. Set anywhere, taken once. */
     final AtomicBoolean wholeNext = new AtomicBoolean(), fresh = new AtomicBoolean(true);
 
-    /** The party drops what we shared: after any whole state the client thread is sending (else it would come back). */
-    void unshare() {
-        clientThread.invokeLater(() -> {
-            if (party.isInParty()) {
-                party.send(unshared());
-            }
-        });
-    }
-
     /** What one carries, wears and can do as it is now: whole when due, else what changed; null when nothing did. */
     HdMapPartyState state(int tick) {
         int[] quantities = new int[INVENTORY], levels = new int[SKILLS], boosted = new int[SKILLS];
         int[] experience = new int[SKILLS];
-        var skills = Skill.values();
-        for (int k = 0; k < Math.min(skills.length, SKILLS); k++) {
-            levels[k] = client.getRealSkillLevel(skills[k]);
-            boosted[k] = client.getBoostedSkillLevel(skills[k]);
-            experience[k] = client.getSkillExperience(skills[k]);
+        for (int k = 0; k < min(SKILL_VALUES.length, SKILLS); k++) {
+            levels[k] = client.getRealSkillLevel(SKILL_VALUES[k]);
+            boosted[k] = client.getBoostedSkillLevel(SKILL_VALUES[k]);
+            experience[k] = client.getSkillExperience(SKILL_VALUES[k]);
         }
         int[][] now = {items(InventoryID.INV, quantities), quantities, items(InventoryID.WORN, new int[EQUIPMENT]),
             levels, boosted, experience};
@@ -569,7 +564,7 @@ public class PartyMap {
         Arrays.fill(ids, -1);
         var items = client.getItemContainer(container);
         var all = items == null ? new Item[0] : items.getItems();
-        for (int k = 0; k < Math.min(all.length, ids.length); k++) {
+        for (int k = 0; k < min(all.length, ids.length); k++) {
             ids[k] = all[k].getId();
             quantities[k] = all[k].getQuantity();
         }
@@ -589,9 +584,6 @@ public class PartyMap {
             return null;
         }
         long key = (long) id << 32 | quantity;
-        if (itemImages.size() > 512 && !itemImages.containsKey(key)) {
-            itemImages.clear();
-        }
         return itemImages.computeIfAbsent(key, k -> {
             var image = itemManager.getImage(id, quantity, quantity > 1);
             image.onLoaded(this::repaint);
@@ -611,12 +603,21 @@ public class PartyMap {
             // Whoever joined it (this plugin or RuneLite's Party panel).
             configManager.setConfiguration(GROUP, LAST_KEY, event.getPassphrase());
         }
-        String ours = joinedCode;
+        var ours = joinedCode;
         if (ours != null && !ours.equals(event.getPassphrase())) {
             // A party joined by hand is the user's own and never left for them.
             joinedCode = null;
         }
         members.clear();
+        lastGroup = List.of();
+        sent = null;
+        wholeTick = Integer.MIN_VALUE / 2;
+        wholeNext.set(true);
+        fresh.set(true);
+        gearChanged = true;
+        sentFoe = "";
+        foeTick = 0;
+        sentOnline = false;
         throttle.reset();
         throttle.force();
         repaint();
@@ -649,7 +650,7 @@ public class PartyMap {
     }
 
     void repaint() {
-        SwingUtilities.invokeLater(() -> {
+        invokeLater(() -> {
             for (var view : widgets.keySet()) {
                 view.followMember();
                 view.repaint();
@@ -671,9 +672,9 @@ public class PartyMap {
 
     void contribute(JPopupMenu popup, MapView view) {
         var friends = new JMenu("Party");
-        String current = party.getPartyPassphrase();
+        var current = party.getPartyPassphrase();
         for (var marker : markers()) {
-            String name = marker.name != null ? marker.name : "party member";
+            var name = marker.name != null ? marker.name : "party member";
             friends.add("Show " + name + (marker.stale() ? " (" + PartyOverlay.ago(marker.ageMillis) + ")" : ""))
                 .addActionListener(a -> view.focus(marker.point));
         }
@@ -693,7 +694,7 @@ public class PartyMap {
     }
 
     String lastParty() {
-        String last = configManager.getConfiguration(GROUP, LAST_KEY);
+        var last = configManager.getConfiguration(GROUP, LAST_KEY);
         return last == null || last.trim().isEmpty() ? null : last.trim();
     }
 
@@ -704,7 +705,7 @@ public class PartyMap {
         if (code == null || code.equals(current)) {
             return;
         }
-        if (client.getGameState() != GameState.LOGGED_IN) {
+        if (client.getGameState() != LOGGED_IN) {
             tell(view, t("dLogInFirst"));
             return;
         }
@@ -712,8 +713,7 @@ public class PartyMap {
             tell(view, t("dTooSoon"));
             return;
         }
-        if (current != null && JOptionPane.showConfirmDialog(view, t("dLeaveOther"), t("pmTitle"),
-            JOptionPane.YES_NO_OPTION) != JOptionPane.YES_OPTION) {
+        if (current != null && showConfirmDialog(view, t("dLeaveOther"), t("pmTitle"), YES_NO_OPTION) != YES_OPTION) {
             return;
         }
         lastChange = now;
@@ -722,7 +722,7 @@ public class PartyMap {
     }
 
     static void tell(Component to, String message) {
-        JOptionPane.showMessageDialog(to, message, t("pmTitle"), JOptionPane.INFORMATION_MESSAGE);
+        showMessageDialog(to, message, t("pmTitle"), INFORMATION_MESSAGE);
     }
 
     void leave() {

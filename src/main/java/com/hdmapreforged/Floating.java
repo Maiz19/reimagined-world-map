@@ -11,26 +11,27 @@ class Floating extends JPanel {
     /** The soft white of names and buttons on the map. */
     static final Color LIGHT = new Color(200, 200, 205);
 
-    final JPanel bar = new JPanel(new BorderLayout(4, 0));
+    final JPanel bar = new JPanel(new BorderLayout(4, 0)), body = new JPanel(new BorderLayout());
     final JButton fold = small("–", "Fold up");
     JComponent content;
     boolean folded;
 
     Floating(String title, Runnable close) {
         super(new BorderLayout());
+        setVisible(false);
         setBorder(BorderFactory.createLineBorder(MapView.CONTROL_EDGE));
         setBackground(ColorScheme.DARKER_GRAY_COLOR);
         bar.setBackground(new Color(24, 26, 30));
         bar.setBorder(BorderFactory.createEmptyBorder(0, 8, 0, 2));
-        JLabel name = new JLabel(title);
+        var name = new JLabel(title);
         name.setForeground(LIGHT);
         name.setFont(name.getFont().deriveFont(Font.BOLD));
         bar.add(name, CENTER);
-        JPanel buttons = new JPanel(new BorderLayout(2, 0));
+        var buttons = new JPanel(new BorderLayout(2, 0));
         buttons.setOpaque(false);
         fold.addActionListener(e -> setFolded(!folded));
         buttons.add(fold, WEST);
-        JButton shut = small("×", "Close");
+        var shut = small("×", "Close");
         shut.addActionListener(e -> close.run());
         buttons.add(shut, EAST);
         bar.add(buttons, EAST);
@@ -67,7 +68,7 @@ class Floating extends JPanel {
     }
 
     static JButton small(String text, String tip) {
-        JButton button = new JButton(text);
+        var button = new JButton(text);
         button.setFocusable(false);
         button.setMargin(new Insets(0, 6, 0, 6));
         button.setBorderPainted(false);

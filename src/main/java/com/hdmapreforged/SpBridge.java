@@ -8,10 +8,7 @@ import net.runelite.client.events.*;
 
 /** Talking to the Shortest Path plugin through RuneLite plugin messages (its public message format only). */
 class SpBridge {
-    static final String NAMESPACE = "shortestpath";
-    static final String PATH = "path";
-    static final String CLEAR = "clear";
-    static final String TARGET = "target";
+    static final String NAMESPACE = "shortestpath", PATH = "path", CLEAR = "clear", TARGET = "target";
     /** Plugins that answer this namespace: Shortest Path, and GPS (its own name, Shortest Path's messages). */
     static final List<String> PLUGIN_NAMES = List.of("Shortest Path", "GPS");
     /** Cap per message: messages come from other plugins. */
@@ -76,11 +73,11 @@ class SpBridge {
     static List<Jump> jumps(PluginMessage message) {
         var data = message.getData();
         if (data == null || !(data.get("origin") instanceof List<?>) || !(data.get("destination") instanceof List<?>)) {
-            return Collections.emptyList();
+            return List.of();
         }
         var origins = (List<?>) data.get("origin");
         var destinations = (List<?>) data.get("destination");
-        var names = data.get("displayInfo") instanceof List<?> ? (List<?>) data.get("displayInfo") : Collections.emptyList();
+        var names = data.get("displayInfo") instanceof List<?> ? (List<?>) data.get("displayInfo") : List.of();
         var jumps = new ArrayList<Jump>();
         for (int i = 0; i < origins.size() && i < destinations.size() && jumps.size() < MAX_POINTS; i++) {
             var from = point(origins.get(i));
@@ -122,15 +119,7 @@ class SpBridge {
 
     /** The target nearest the player (the first when unknown). */
     static WorldPoint nearest(List<WorldPoint> targets, WorldPoint from) {
-        WorldPoint best = null;
-        int bestDistance = Integer.MAX_VALUE;
-        for (var target : targets) {
-            int d = from == null ? 0 : target.distanceTo2D(from) + (target.getPlane() == from.getPlane() ? 0 : 1000);
-            if (best == null || d < bestDistance) {
-                best = target;
-                bestDistance = d;
-            }
-        }
-        return best;
+        return from == null ? (targets.isEmpty() ? null : targets.get(0))
+            : targets.stream().min(Comparator.comparingInt(t -> t.distanceTo2D(from) + (t.getPlane() == from.getPlane() ? 0 : 1000))).orElse(null);
     }
 }

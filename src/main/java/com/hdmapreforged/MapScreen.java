@@ -80,25 +80,21 @@ class MapScreen extends JPanel implements Listener {
         npcs = new SearchResults(view, world, new Card() {
             public void show(IntFunction<JComponent> section) {
                 searchSection = section;
-                showFloating(npcPanel, npcFloat, section, PALETTE_LAYER);
+                showFloating(npcFloat, section, PALETTE_LAYER);
             }
 
             public void update(IntFunction<JComponent> section) {
                 // Late answers never reopen or replace what the user opened since (a place's details, a route).
-                if (searchSection == null) {
-                    return;
-                }
-                if (npcFloat.isVisible()) {
+                if (searchSection != null && npcFloat.isVisible()) {
                     searchSection = section;
-                    showFloating(npcPanel, npcFloat, section, PALETTE_LAYER);
+                    showFloating(npcFloat, section, PALETTE_LAYER);
                 }
             }
         });
-        npcs.setItemPictures(itemNames::picture);
-        npcs.setPrices(itemNames);
+        npcs.setItemNames(itemNames);
         card.setItemSearch(npcs::findItem);
         cardScroll = scroll(card);
-        for (Floating floating : new Floating[]{cardFloat, npcFloat, toursFloat, houseFloat, iconsFloat}) {
+        for (var floating : new Floating[]{cardFloat, npcFloat, toursFloat, houseFloat, iconsFloat}) {
             floating.addPropertyChangeListener("folded", e -> placeFloats());
         }
 
@@ -108,9 +104,9 @@ class MapScreen extends JPanel implements Listener {
         // The cross: what was found goes too, as with Clear.
         search.cleared = npcs::clear;
         // The arrow keys move through the suggestions; Escape closes them, then clears what was typed.
-        HintField.bind(search, KeyEvent.VK_DOWN, "down", () -> move(1), () -> true);
-        HintField.bind(search, KeyEvent.VK_UP, "up", () -> move(-1), () -> true);
-        HintField.bind(search, KeyEvent.VK_ESCAPE, "leave", () -> {
+        bind(search, KeyEvent.VK_DOWN, "down", () -> move(1), () -> true);
+        bind(search, KeyEvent.VK_UP, "up", () -> move(-1), () -> true);
+        bind(search, KeyEvent.VK_ESCAPE, "leave", () -> {
             if (resultsShown()) {
                 results.setVisible(false);
                 highlighted = -1;
@@ -126,23 +122,19 @@ class MapScreen extends JPanel implements Listener {
                 }
             }
         });
-        HintField.onEdit(search, typing::restart);
+        onEdit(search, typing::restart);
         typing.setRepeats(false);
         searchMode.setFocusable(false);
         searchMode.setMargin(new Insets(1, 3, 1, 3));
-        searchMode.addActionListener(e -> keepFocus(search, () -> {
-            mode = mode.next();
-            updateSearchMode();
-            showResults();
-        }));
+        searchMode.addActionListener(e -> setMode(mode.next()));
         updateSearchMode();
         card.setOnRebuilt(this::placeFloats);
         icons = new IconPanel(config, () -> {
-            if (iconsShown) {
+            if (iconsFloat.isVisible()) {
                 showIcons(true);
             }
         });
-        view.iconsPanel = () -> showIcons(!iconsShown);
+        view.iconsPanel = () -> showIcons(!iconsFloat.isVisible());
         layers.addComponentListener(new ComponentAdapter() {
             public void componentResized(ComponentEvent e) {
                 placeFloats();
@@ -150,7 +142,6 @@ class MapScreen extends JPanel implements Listener {
         });
         // Over the map: floating controls and card; over the game the search field takes keys only once clicked.
         layers.add(view, JLayeredPane.DEFAULT_LAYER);
-        card.setTextWidth(FLOATING_TEXT);
         cardFloat.setContent(cardScroll);
         for (var part : new JComponent[]{cardFloat, search, searchMode}) {
             layers.add(part, PALETTE_LAYER);
@@ -168,12 +159,27 @@ class MapScreen extends JPanel implements Listener {
     /** Null until the route feature is set up. */
     TourPanel tours;
 
+    static final Color ROUTES_OPEN = new Color(60, 66, 44, 235);
+
     void setTours(TourPanel.Actions actions) {
         boolean first = tours == null;
         tours = actions == null ? null : new TourPanel(actions, this::showTours, view::focus, null);
         if (first && tours != null) {
             // Only once the window or the game-view map shows this screen.
-            view.addWidget(new RoutesButton(this::toggleTours, () -> tours != null && tours.isOpen(), () -> shown));
+            view.addWidget((g, width, height, bottom, clicks) -> {
+                if (!shown) {
+                    return;
+                }
+                g.setFont(CONTROL_FONT);
+                var m = g.getFontMetrics();
+                int w = floorGroupWidth(m);
+                var btn = roundRect(12, bottom - CONTROL, w, CONTROL, 10);
+                box(g, btn, tours != null && tours.isOpen() ? ROUTES_OPEN : clicks.hovered(btn) ? CONTROL_HOVER : CONTROL_FILL, CONTROL_EDGE);
+                double x = 12 + (w - m.stringWidth("Routes") - 20) / 2.0, y = bottom - CONTROL / 2.0;
+                glyph(g, "ROUTES", x, y);
+                text(g, "Routes", x + 20, middle(y, m));
+                clicks.add(btn, this::toggleTours, t("t29"));
+            });
         }
     }
 
@@ -198,12 +204,10 @@ class MapScreen extends JPanel implements Listener {
         }
     }
 
-    final JPanel toursPanel = new JPanel(new BorderLayout());
-
     /** In their own panel beside the Routes button. */
     void showTours(IntFunction<JComponent> section) {
         // Above the card and search results, which could otherwise steal its clicks on a narrow map.
-        showFloating(toursPanel, toursFloat, section, PALETTE_LAYER + 1);
+        showFloating(toursFloat, section, PALETTE_LAYER + 1);
     }
 
     /** A final field: a lambda in a field initializer may not read it before the constructor sets it. */
@@ -211,29 +215,23 @@ class MapScreen extends JPanel implements Listener {
         npcs.clear();
     }
 
-    final JPanel npcPanel = new JPanel(new BorderLayout()), housePanel = new JPanel(new BorderLayout());
     final Floating houseFloat = new Floating("Your house", () -> showHouse(null));
-
     final IconPanel icons;
-    final JPanel iconsPanel = new JPanel(new BorderLayout());
     final Floating iconsFloat = new Floating("Icons", () -> showIcons(false));
-    boolean iconsShown;
 
     /** The Icons panel: a panel of its own over the map at the top right, below its button; never in the card. */
     void showIcons(boolean show) {
-        iconsShown = show;
-        showFloating(iconsPanel, iconsFloat, show ? icons::section : null, PALETTE_LAYER + 2);
+        showFloating(iconsFloat, show ? icons::section : null, PALETTE_LAYER + 2);
     }
 
     /** The "Your house" panel, in a panel of its own; null closes it. */
     void showHouse(IntFunction<JComponent> section) {
-        showFloating(housePanel, houseFloat, section, PALETTE_LAYER + 1);
+        showFloating(houseFloat, section, PALETTE_LAYER + 1);
     }
 
     /** The "Your house" panel built again, only where it shows. */
     void updateHouse(IntFunction<JComponent> section) {
-        if (houseFloat.getParent() != null && houseFloat.isVisible()) {
-            // Only one the user opened: a panel never shown yet counts as visible in Swing.
+        if (houseFloat.isVisible()) {
             showHouse(section);
         }
     }
@@ -242,8 +240,9 @@ class MapScreen extends JPanel implements Listener {
      * A panel of its own over the game, in a scroll pane made on first use. The search panel scrolls its list only:
      * its title, buttons and tabs stay in view.
      */
-    void showFloating(JPanel panel, Floating floating, IntFunction<JComponent> section, Integer layer) {
-        boolean search = panel == npcPanel;
+    void showFloating(Floating floating, IntFunction<JComponent> section, Integer layer) {
+        boolean search = floating == npcFloat;
+        var panel = floating.body;
         if (panel.getParent() == null) {
             panel.setBackground(ColorScheme.DARKER_GRAY_COLOR);
             panel.setBorder(createEmptyBorder(8, 8, 8, 8));
@@ -276,10 +275,10 @@ class MapScreen extends JPanel implements Listener {
     void placeFloats() {
         int w = layers.getWidth(), h = layers.getHeight();
         view.setBounds(0, 0, w, h);
-        if (iconsFloat.isVisible() && iconsFloat.getParent() == layers) {
+        if (iconsFloat.isVisible()) {
             // Left of the card, so a clicked place's details stay in view; clear of the zoom buttons.
             int right = cardFloat.isVisible() ? w - FLOATING_WIDTH - 24 : w - 12;
-            iconsFloat.setBounds(max(12, right - FLOATING_WIDTH), 58, FLOATING_WIDTH, fit(iconsFloat, iconsPanel, h - 204));
+            iconsFloat.setBounds(max(12, right - FLOATING_WIDTH), 58, FLOATING_WIDTH, fit(iconsFloat, h - 204));
             iconsFloat.revalidate();
         }
         // Clear of the zoom and follow buttons bottom right.
@@ -288,20 +287,19 @@ class MapScreen extends JPanel implements Listener {
         int searchWidth = min(260, max(120, w / 4));
         search.setBounds(12, 52, searchWidth, 28);
         searchMode.setBounds(12 + searchWidth + 4, 52, 28, 28);
-        for (Floating floating : new Floating[]{npcFloat, houseFloat}) {
+        for (var floating : new Floating[]{npcFloat, houseFloat}) {
             if (floating.isVisible()) {
-                floating.setBounds(12, 90, floating == npcFloat ? SEARCH_WIDTH : FLOATING_WIDTH,
-                    fit(floating, floating == npcFloat ? npcPanel : housePanel, h - 90 - 70));
+                floating.setBounds(12, 90, floating == npcFloat ? SEARCH_WIDTH : FLOATING_WIDTH, fit(floating, h - 90 - 70));
                 floating.revalidate();
             }
         }
         if (toursFloat.isVisible()) {
-            int bottomY = widgetBottom(h), toursHeight = fit(toursFloat, toursPanel, bottomY - 60);
+            int bottomY = widgetBottom(h), toursHeight = fit(toursFloat, bottomY - 60);
             var at = new Rectangle(20 + floorGroupWidth(view.getFontMetrics(CONTROL_FONT)), bottomY - toursHeight,
                 FLOATING_WIDTH, toursHeight);
             // Aside only while the search results or the house would cover it (open, unfolded, tall enough), where
             // that fits; back in its place once they no longer do.
-            for (Floating floating : new Floating[]{npcFloat, houseFloat}) {
+            for (var floating : new Floating[]{npcFloat, houseFloat}) {
                 var beside = floating.getBounds();
                 if (floating.isVisible() && beside.intersects(at) && beside.x + beside.width + 8 + FLOATING_WIDTH
                     <= (cardFloat.isVisible() ? w - FLOATING_WIDTH - 24 : w - 12)) {
@@ -314,8 +312,8 @@ class MapScreen extends JPanel implements Listener {
         cardFloat.revalidate();
     }
 
-    static int fit(Floating floating, JPanel panel, int room) {
-        return floating.height(max(90, min(panel.getPreferredSize().height + 20, room - Floating.BAR)));
+    static int fit(Floating floating, int room) {
+        return floating.height(max(90, min(floating.body.getPreferredSize().height + 20, room - Floating.BAR)));
     }
 
     void showMapPicker(Point at) {
@@ -333,7 +331,7 @@ class MapScreen extends JPanel implements Listener {
             }
         }
         menu.addSeparator();
-        for (String range : t("msRanges").split(" ")) {
+        for (var range : t("msRanges").split(" ")) {
             var sub = new JMenu(range);
             char from = range.charAt(0), to = range.charAt(2);
             for (var map : rest) {
@@ -501,7 +499,7 @@ class MapScreen extends JPanel implements Listener {
     JPopupMenu results;
 
     void showResults() {
-        String typed = search.getText().trim();
+        var typed = search.getText().trim();
         if (results != null) {
             results.setVisible(false);
             results = null;
@@ -547,7 +545,7 @@ class MapScreen extends JPanel implements Listener {
     List<JMenuItem> choosable() {
         var items = new ArrayList<JMenuItem>();
         if (resultsShown()) {
-            for (Component item : results.getComponents()) {
+            for (var item : results.getComponents()) {
                 if (item instanceof JMenuItem && item.isEnabled()
                     && !Boolean.TRUE.equals(((JMenuItem) item).getClientProperty("heading"))) {
                     items.add((JMenuItem) item);
@@ -595,22 +593,26 @@ class MapScreen extends JPanel implements Listener {
 
     /** A kind's heading over its results: clicked, the search looks at that kind alone. */
     JMenuItem heading(SearchMode kind) {
-        String name = kind == PLACES ? "Places" : kind == MONSTERS ? "Monsters and NPCs" : "Items";
+        var name = kind == PLACES ? "Places" : kind == MONSTERS ? "Monsters and NPCs" : "Items";
         var heading = new JMenuItem(name + "  ›");
         heading.putClientProperty("heading", Boolean.TRUE);
         bold(heading);
         heading.setToolTipText("Search " + name.toLowerCase(Locale.ROOT) + " only");
-        heading.addActionListener(e -> keepFocus(search, () -> {
-            mode = kind;
+        heading.addActionListener(e -> setMode(kind));
+        return heading;
+    }
+
+    void setMode(SearchMode next) {
+        keepFocus(search, () -> {
+            mode = next;
             updateSearchMode();
             showResults();
-        }));
-        return heading;
+        });
     }
 
     List<JMenuItem> placeResults(String query, int max) {
         var menu = new ArrayList<JMenuItem>();
-        var index = data == null ? new SearchIndex(Collections.emptyList()) : data.search;
+        var index = data == null ? new SearchIndex(List.of()) : data.search;
         // The game labels some spots with the monsters there ("Abyssal demons"), some maps are a boss's ("Nex"): those
         // are found as monsters.
         var hits = index.find(query, MAX_RESULTS * 2, hit -> hit.type == ICON
@@ -668,9 +670,10 @@ class MapScreen extends JPanel implements Listener {
         var menu = new ArrayList<JMenuItem>();
         Consumer<String> find = items ? npcs::findItem : npcs::findMonster;
         var titles = items ? world.get().itemSuggestions(typed, max) : world.get().npcSuggestions(typed, max);
-        for (String title : titles) {
+        var mark = titles.isEmpty() ? null : new ImageIcon(items ? icon(14, "ITEM") : dotIcon());
+        for (var title : titles) {
             var suggestion = plainItem(title);
-            suggestion.setIcon(new ImageIcon(items ? icon(14, "ITEM") : dotIcon()));
+            suggestion.setIcon(mark);
             suggestion.addActionListener(e -> {
                 search.setText(title);
                 typing.stop();

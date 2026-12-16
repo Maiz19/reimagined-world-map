@@ -131,8 +131,9 @@ final class GameWalk {
 
     /** Whether {@code points[i..j]} steps from (x, y) by (mx, my) itself (so a door it opens may be crossed). */
     static boolean crossed(int[] points, int i, int j, int x, int y, int mx, int my) {
+        int z = z(points[i]), a = pack(x, y, z), b = pack(x + mx, y + my, z);
         for (int k = i; k < j; k++) {
-            if (x(points[k]) == x && y(points[k]) == y && x(points[k + 1]) == x + mx && y(points[k + 1]) == y + my) {
+            if (points[k] == a && points[k + 1] == b) {
                 return true;
             }
         }

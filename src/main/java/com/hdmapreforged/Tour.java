@@ -81,7 +81,7 @@ final class Tour {
     /** The last of {@code tours} with this name, else a new empty one added to them. */
     static Tour named(List<Tour> tours, String name) {
         Tour found = null;
-        for (Tour t : tours) {
+        for (var t : tours) {
             if (t.name.equals(name)) {
                 found = t;
             }
@@ -94,9 +94,9 @@ final class Tour {
     }
 
     static String unique(List<Tour> tours, String name) {
-        String candidate = name;
+        var candidate = name;
         for (int n = 2; ; n++) {
-            String c = candidate;
+            var c = candidate;
             if (tours.stream().noneMatch(t -> t.name.equalsIgnoreCase(c))) {
                 return candidate;
             }
@@ -150,10 +150,10 @@ final class Tour {
     }
 
     static String encode(List<Tour> tours, String cell) {
-        StringBuilder text = new StringBuilder();
-        for (Tour tour : tours) {
+        var text = new StringBuilder();
+        for (var tour : tours) {
             text.append(HEADER).append(cell).append(clean(tour.name)).append(tour.loop ? cell + "loop\n" : "\n");
-            for (Stop stop : tour.stops) {
+            for (var stop : tour.stops) {
                 if (stop.isKind()) {
                     text.append('-').append(cell).append(clean(stop.name)).append(cell).append(clean(stop.kind));
                 } else {
@@ -178,7 +178,7 @@ final class Tour {
         boolean loop = false;
         var stops = new ArrayList<Stop>();
         var avoid = new LinkedHashSet<String>();
-        for (String line : text.split("\r?\n")) {
+        for (var line : text.split("\r?\n")) {
             var cells = cells(line);
             if (cells[0].equals(HEADER) && cells.length > 1) {
                 if (name != null) {
@@ -320,7 +320,7 @@ final class Tour {
      */
     static List<Integer> nearOrder(long[][] cost, long[][] once, boolean[] locked) {
         int n = cost.length - 1;
-        List<Integer> order = IntStream.rangeClosed(1, n).boxed().collect(Collectors.toList());
+        var order = IntStream.rangeClosed(1, n).boxed().collect(Collectors.toList());
         long shortest = length(order, cost, once);
         for (int at = 0, same = 0; same < 5 * n * n; at++, same++) {
             int a = at % n, b = at / n % n, kind = at / n / n % 5;

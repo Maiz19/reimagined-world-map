@@ -11,12 +11,13 @@ import java.util.*;
 final class EdgeIndex {
     final IntMap slots;
     final int[][] lists;
+    final int offset;
 
     static EdgeIndex of(List<Edge> edges, int offset, boolean byDestination) {
         var slots = new IntMap(edges.size());
         int count = 0;
         int[] counts = new int[edges.size()];
-        for (Edge e : edges) {
+        for (var e : edges) {
             int key = byDestination ? e.to : e.from;
             if (key == Edge.ANYWHERE) {
                 continue;
@@ -40,7 +41,7 @@ final class EdgeIndex {
                 made[slot][counts[slot]++] = offset + i;
             }
         }
-        return new EdgeIndex(slots, made);
+        return new EdgeIndex(slots, made, offset);
     }
 
     int[] get(int node) {

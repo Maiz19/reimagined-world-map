@@ -32,6 +32,17 @@ final class RouteRequest {
     final RouteRequest boat;
     /** A way past a bank first, for what is kept there (setting); else null. */
     final BankDetour bank;
+    final EdgeIndex[] idx;
+
+    EdgeIndex index(int offset, boolean dest) {
+        int s = dest ? 1 : 0;
+        synchronized (idx) {
+            if (idx[s] == null || idx[s].offset != offset) {
+                idx[s] = EdgeIndex.of(edges, offset, dest);
+            }
+            return idx[s];
+        }
+    }
 
     RouteRequest(int start, int target, List<Edge> startEdges, List<Edge> edges, int sailingLevel, boolean running,
         int nodeLimit) {
@@ -41,7 +52,7 @@ final class RouteRequest {
     RouteRequest(int start, int target, List<Edge> startEdges, List<Edge> edges, int sailingLevel, boolean running,
         int nodeLimit, boolean noWild) {
         this(start, target, Collections.unmodifiableList(startEdges), Collections.unmodifiableList(edges), sailingLevel,
-            running, nodeLimit, noWild, null, null);
+            running, nodeLimit, noWild, null, null, new EdgeIndex[2]);
     }
 
     /** The same ways between other ends, with no bank first. */

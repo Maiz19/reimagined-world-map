@@ -59,8 +59,9 @@ class NpcImages {
             put(known, label);
             return;
         }
-        Long failed = missing.get(npc);
+        var failed = missing.get(npc);
         if (failed != null && System.currentTimeMillis() - failed < RETRY_MS) {
+            resetPending(label);
             return;
         }
         var labels = waiting.get(npc);
@@ -87,11 +88,13 @@ class NpcImages {
                 continue;
             }
             waiting.remove(npc);
-            labels.forEach(label -> {
-                if (label.getIcon() instanceof Pending) {
-                    ((Pending) label.getIcon()).asked = false;
-                }
-            });
+            labels.forEach(NpcImages::resetPending);
+        }
+    }
+
+    static void resetPending(JLabel label) {
+        if (label.getIcon() instanceof Pending) {
+            ((Pending) label.getIcon()).asked = false;
         }
     }
 
@@ -100,10 +103,13 @@ class NpcImages {
         var labels = waiting.remove(npc);
         if (image == null) {
             missing.put(npc, System.currentTimeMillis());
+            if (labels != null) {
+                labels.forEach(NpcImages::resetPending);
+            }
         } else {
             missing.remove(npc);
             // Drawn smoothly: far quicker than Image.SCALE_SMOOTH, and halving is exact.
-            BufferedImage large = ScaledTiles.scale(image, LARGE, LARGE);
+            var large = ScaledTiles.scale(image, LARGE, LARGE);
             Icon[] both = {new ImageIcon(ScaledTiles.scale(large, SMALL, SMALL)), new ImageIcon(large)};
             icons.put(npc, both);
             labels.forEach(label -> put(both, label));

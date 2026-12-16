@@ -50,6 +50,6 @@ final class Edge {
 
     /** Heavier in the search only ("only use a teleport when it saves at least 10 tiles"). */
     Edge weighed(int extra) {
-        return extra <= 0 ? this : withCost(cost + extra);
+        return extra == 0 ? this : withCost(Math.max(0, cost + extra));
     }
 }

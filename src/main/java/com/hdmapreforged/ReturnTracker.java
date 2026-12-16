@@ -30,7 +30,7 @@ final class ReturnTracker {
 
     /** Where the exit of the area the player is in leads (where they came from), or -1. */
     int exit() {
-        return inside == null ? -1 : exit;
+        return exit;
     }
 
     /** Logged out: the next login's place says nothing of where one came from. Client thread. */

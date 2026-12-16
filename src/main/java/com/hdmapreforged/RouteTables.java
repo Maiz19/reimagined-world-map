@@ -96,8 +96,11 @@ final class RouteTables {
      */
     List<String> rules(String name, String text, boolean all) {
         var said = new ArrayList<String>();
-        for (String row : list(name)) {
+        for (var row : list(name)) {
             int eq = row.lastIndexOf('=');
+            if (eq < 0) {
+                continue;
+            }
             Matcher m = PATTERNS.computeIfAbsent(row, r -> Pattern.compile(r.substring(0, eq), Pattern.CASE_INSENSITIVE
                 | Pattern.UNICODE_CASE)).matcher(text);
             if (m.matches()) {

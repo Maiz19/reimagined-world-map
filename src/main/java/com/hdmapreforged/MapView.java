@@ -6,8 +6,7 @@ import static java.lang.System.*;
 import static java.awt.Font.*;
 import static java.awt.Color.*;
 import static com.hdmapreforged.WorldMapMoves.*;
-import static com.hdmapreforged.BaseMap.FULL;
-import static com.hdmapreforged.BaseMap.SURFACE;
+import static com.hdmapreforged.BaseMap.*;
 import static java.awt.BasicStroke.*;
 import static com.hdmapreforged.PoiType.*;
 import static java.awt.RenderingHints.*;
@@ -302,7 +301,7 @@ class MapView extends JComponent {
 
             public void mouseReleased(MouseEvent e) {
                 if (pressedControl != null) {
-                    Control target = pressedControl;
+                    var target = pressedControl;
                     pressedControl = null;
                     // Checked against the pressed shape: repaints while the mouse is down make new controls.
                     if (target.shape.contains(e.getPoint()) && e.getButton() == MouseEvent.BUTTON1) {
@@ -417,7 +416,7 @@ class MapView extends JComponent {
     /** Setting format: "FAIRY_RING,SPIRIT_TREE". */
     void setLinesOff(String value) {
         var off = EnumSet.noneOf(PoiType.class);
-        for (String name : value == null ? new String[0] : value.split(",")) {
+        for (var name : value == null ? new String[0] : value.split(",")) {
             var type = MapData.value(PoiType.class, name.trim());
             if (type != null) {
                 off.add(type);
@@ -485,10 +484,14 @@ class MapView extends JComponent {
      * Ordered so the most useful icons win when they overlap; {@code hidden} icons are not drawn but still serve routes
      * and search.
      */
+    Set<Poi> poiSet = Collections.newSetFromMap(new IdentityHashMap<>());
+
     void setPois(List<Poi> pois, Set<Poi> hidden) {
         var ordered = new ArrayList<>(pois);
         ordered.sort(Comparator.comparingInt((Poi p) -> p.type.layer.ordinal()));
         this.pois = ordered;
+        poiSet = Collections.newSetFromMap(new IdentityHashMap<>());
+        poiSet.addAll(ordered);
         this.hidden = hidden;
         shownCache.clear();
         repaint();
@@ -505,7 +508,6 @@ class MapView extends JComponent {
     }
 
     static boolean visible(Poi poi, Filter filter) {
-        // An icon also stands for what is at the same place (a teleport landing there).
         return filter.shows(poi) || poi.nearby().stream().anyMatch(filter::shows);
     }
 
@@ -769,8 +771,14 @@ class MapView extends JComponent {
         animateTo(at.getX() + 0.5, at.getY() + 0.5, targetZoom);
     }
 
+    double scaleZoom = Double.NaN, scaleValue = 1;
+
     double scale() {
-        return pow(2, zoom);
+        if (zoom != scaleZoom) {
+            scaleZoom = zoom;
+            scaleValue = pow(2, zoom);
+        }
+        return scaleValue;
     }
 
     /** Turned with the camera: only on the player, so dragging the map away puts north up again. */
@@ -795,23 +803,23 @@ class MapView extends JComponent {
         return turned() ? (hypot(getWidth(), getHeight()) - min(getWidth(), getHeight())) / 2 : 0;
     }
 
+    Point2D rotate(double x, double y, double a) {
+        double cx = getWidth() / 2.0, cy = getHeight() / 2.0, s = sin(a), c = cos(a);
+        return new Point2D.Double(cx + (x - cx) * c - (y - cy) * s, cy + (x - cx) * s + (y - cy) * c);
+    }
+
     /** Where a spot of the screen lies on the map as painted unturned. */
     Point unturn(Point p) {
         if (!turned()) {
             return p;
         }
-        double cx = getWidth() / 2.0, cy = getHeight() / 2.0, sin = sin(-turn), cos = cos(-turn);
-        return new Point((int) round(cx + (p.x - cx) * cos - (p.y - cy) * sin),
-            (int) round(cy + (p.x - cx) * sin + (p.y - cy) * cos));
+        var r = rotate(p.x, p.y, -turn);
+        return new Point((int) round(r.getX()), (int) round(r.getY()));
     }
 
     /** Where a spot of the map as painted unturned shows on the screen: what is drawn over the map turns with it. */
     Point2D asTurned(double x, double y) {
-        if (!turned()) {
-            return new Point2D.Double(x, y);
-        }
-        double cx = getWidth() / 2.0, cy = getHeight() / 2.0, sin = sin(turn), cos = cos(turn);
-        return new Point2D.Double(cx + (x - cx) * cos - (y - cy) * sin, cy + (x - cx) * sin + (y - cy) * cos);
+        return turned() ? rotate(x, y, turn) : new Point2D.Double(x, y);
     }
 
     /**
@@ -1000,6 +1008,7 @@ class MapView extends JComponent {
     void stop() {
         animator.stop();
         toastTimer.stop();
+        turnStill.stop();
         scaled.clear();
         shownCache.clear();
         if (turnedTiles != null) {
@@ -1044,7 +1053,7 @@ class MapView extends JComponent {
             }
             paintLinks(g);
             paintIcons(g);
-            for (Overlay overlay : new ArrayList<>(overlays)) {
+            for (var overlay : new ArrayList<>(overlays)) {
                 var layer = (Graphics2D) g.create();
                 try {
                     overlay.paint(layer, this);
@@ -1146,7 +1155,10 @@ class MapView extends JComponent {
             }
         }
         double midX = (range[0] + range[1]) / 2.0, midY = (range[2] + range[3]) / 2.0;
-        order.sort(Comparator.comparingDouble((int[] t) -> -hypot(t[0] - midX, t[1] - midY)));
+        order.sort(Comparator.comparingDouble((int[] t) -> {
+            double dx = t[0] - midX, dy = t[1] - midY;
+            return -(dx * dx + dy * dy);
+        }));
         return order;
     }
 
@@ -1219,7 +1231,7 @@ class MapView extends JComponent {
                 diskNow--;
                 tiles.fromDiskNow(key);
             }
-            BufferedImage image = passing ? tiles.peek(key) : tiles.get(key);
+            var image = passing ? tiles.peek(key) : tiles.get(key);
             // A tile the server has none of (the sea, void around a map) never comes: else a turned map drew its picture
             // again every frame.
             whole &= image != null || tiles.isMissing(key);
@@ -1260,7 +1272,7 @@ class MapView extends JComponent {
     void paintGroundBelow(Graphics2D g, int level, int tx, int ty, int left, int top, int right, int bottom,
         boolean settled, boolean smooth) {
         var ground = new Key(map.tiles, level, 0, tx, ty);
-        BufferedImage below = tiles.get(ground);
+        var below = tiles.get(ground);
         if (below != null) {
             scaled.draw(g, ground, below, 0, 0, TILE_SIZE, left, top, right - left, bottom - top, settled, smooth);
             g.setColor(BELOW_SHADE);
@@ -1285,7 +1297,7 @@ class MapView extends JComponent {
         }
         for (int coarser = level - 1; coarser >= TileCache.MIN_ZOOM; coarser--) {
             int factor = 1 << (level - coarser), px = floorDiv(tx, factor), py = floorDiv(ty, factor);
-            BufferedImage parent = tiles.peek(new Key(map.tiles, coarser, plane, px, py));
+            var parent = tiles.peek(new Key(map.tiles, coarser, plane, px, py));
             if (parent != null) {
                 int part = TILE_SIZE / factor, sx = (tx - px * factor) * part;
                 int sy = (factor - 1 - (ty - py * factor)) * part;
@@ -1304,7 +1316,7 @@ class MapView extends JComponent {
             int midX = (left + right) / 2, midY = (top + bottom) / 2;
             for (int dy = 0; dy < 2; dy++) {
                 for (int dx = 0; dx < 2; dx++) {
-                    BufferedImage child = tiles.peek(new Key(map.tiles, level + 1, plane, tx * 2 + dx, ty * 2 + dy));
+                    var child = tiles.peek(new Key(map.tiles, level + 1, plane, tx * 2 + dx, ty * 2 + dy));
                     if (child != null) {
                         int x0 = dx == 0 ? left : midX, x1 = dx == 0 ? midX : right;
                         // Tile rows grow northwards, screen rows southwards.
@@ -1343,7 +1355,7 @@ class MapView extends JComponent {
 
         Filter() {
             // Hidden below a zoom level each, so the zoomed-out map stays readable.
-            for (Layer layer : LAYERS) {
+            for (var layer : LAYERS) {
                 layers[layer.ordinal()] = targetZoom >= layer.minZoom;
             }
             shortcuts = targetZoom >= 2;
@@ -1370,7 +1382,7 @@ class MapView extends JComponent {
         var icon = fromLayers(layer -> layer.iconCenter(selected, this));
         double sx = icon != null ? icon.getX() : screenX(from.getX() + 0.5);
         double sy = icon != null ? icon.getY() : screenY(from.getY() + 0.5);
-        Color color = selected.type.color;
+        var color = selected.type.color;
         var links = selected.links();
         float width = links.size() > 12 ? 1.6f : 2.4f;
         Path2D usableLines = new Path2D.Double(), lockedLines = new Path2D.Double();
@@ -1462,7 +1474,7 @@ class MapView extends JComponent {
         Predicate<Poi> covered = badgeCover != null ? badgeCover.apply(this) : poi -> false;
         var frame = new ArrayList<Drawn>();
         var last = new ArrayList<Poi>();
-        Composite normal = g.getComposite();
+        var normal = g.getComposite();
         int w = getWidth(), h = getHeight();
         double scale = scale();
         // Farther out of view an icon shares no cell with one in it: skipped before anything else.
@@ -1472,7 +1484,7 @@ class MapView extends JComponent {
         // make those anew over every place. A game icon's own place (not in the list) is not: the game's sprite is
         // drawn and ringed in the icon layer, and a badge as well drew a second ring beside it.
         if (hovered != null && !hidden.contains(hovered) && hovered.isOn(map) && shownCached(hovered) != null
-            && !shown.contains(hovered) && pois.contains(hovered)) {
+            && !candidateSet.contains(hovered) && poiSet.contains(hovered)) {
             shown = new ArrayList<>(shown);
             shown.add(hovered);
         }
@@ -1506,6 +1518,7 @@ class MapView extends JComponent {
     /** The places a frame may draw (not hidden, on this map and floor, shown by the filter, or selected or of the
      * selected's group), once per change of those rather than for every place every frame. */
     List<Poi> candidates = List.of();
+    Set<Poi> candidateSet = Set.of();
     List<Object> candidatesFor;
 
     List<Poi> candidates() {
@@ -1517,6 +1530,7 @@ class MapView extends JComponent {
         if (!key.equals(candidatesFor)) {
             candidatesFor = key;
             candidates = new ArrayList<>();
+            candidateSet = Collections.newSetFromMap(new IdentityHashMap<>());
             for (var poi : pois) {
                 var at = hidden.contains(poi) && poi != selected || !poi.isOn(map) ? null : shownCached(poi);
                 if (at != null && (poi == selected || inGroup(poi)
@@ -1526,11 +1540,13 @@ class MapView extends JComponent {
                     || visible(poi, filter) && (at.getPlane() == plane || targetZoom >= 2 && (at.getY() < UNDERGROUND_Y
                     || at.getPlane() < floorsDrawnFlat(poi.map.id, at.getX(), at.getY()))))) {
                     candidates.add(poi);
+                    candidateSet.add(poi);
                 }
             }
             // Whatever the filters and the Icons panel hide, on any floor.
             if (grave != null && grave.isOn(map)) {
                 candidates.add(grave);
+                candidateSet.add(grave);
             }
         }
         return candidates;
@@ -1642,7 +1658,7 @@ class MapView extends JComponent {
     void paintPlaceNames(Graphics2D g) {
         var taken = new ArrayList<Rectangle2D>();
         int w = getWidth(), h = getHeight();
-        double scale = scale();
+        double scale = scale(), m = margin();
         // As the game's map: kingdoms and oceans far out, seas between, towns close in, the small places closer still.
         for (int pass = 0; pass < 4; pass++) {
             double z = targetZoom;
@@ -1651,7 +1667,7 @@ class MapView extends JComponent {
                 : z >= 1.5)) {
                 continue;
             }
-            Font font = pass == 0 ? REGION_FONT : pass == 3 ? SMALL_PLACE_FONT : LABEL_FONT;
+            var font = pass == 0 ? REGION_FONT : pass == 3 ? SMALL_PLACE_FONT : LABEL_FONT;
             g.setFont(font);
             var metrics = g.getFontMetrics();
             places:
@@ -1665,7 +1681,6 @@ class MapView extends JComponent {
                 double x = w / 2.0 + (label.at.getX() + 0.5 - centerX) * scale;
                 double top = h / 2.0 - (label.at.getY() + 0.5 - centerY) * scale - metrics.getAscent();
                 // Most are off screen when zoomed in: no box for them.
-                double m = margin();
                 if (top > h + m || top + metrics.getHeight() < -m || abs(x - w / 2.0) > (w + label.width) / 2.0 + 3 + m) {
                     continue;
                 }
@@ -1698,7 +1713,7 @@ class MapView extends JComponent {
         if (zoom < -1.5 || maps == null) {
             return;
         }
-        double left = screenX(Tiles.WILD_X), right = screenX(Tiles.WILD_X + Tiles.WILD_SIZE);
+        double left = screenX(Tiles.WILD_X), right = screenX(Tiles.WILD_X + Tiles.WILD_SIZE), m = margin();
         g.setFont(SMALL_FONT);
         for (int start : Tiles.WILD_STARTS) {
             if (plane != 0 || !onThisMap(maps.find(3100, start + 100))) {
@@ -1711,7 +1726,7 @@ class MapView extends JComponent {
                 }
                 // Level 1's first tiles are the ditch and two safe ones beyond it: its line where one can be attacked.
                 double y = screenY(start + (level > 1 ? (level - 1) * 8 : start == Tiles.WILD_STARTS[0] ? 5 : 0));
-                if (y < -2 - margin() || y > getHeight() + 2 + margin()) {
+                if (y < -2 - m || y > getHeight() + 2 + m) {
                     continue;
                 }
                 boolean strong = level == 1 || limit;
@@ -1719,7 +1734,7 @@ class MapView extends JComponent {
                 g.setColor(strong ? WILDERNESS_STRONG : WILDERNESS_FAINT);
                 g.draw(new Line2D.Double(left, y, right, y));
                 if (zoom >= -0.5 || strong) {
-                    String label = "Level " + level + (limit ? t("mvAbove", level - 1) : "");
+                    var label = "Level " + level + (limit ? t("mvAbove", level - 1) : "");
                     // Turned, the view's left is no edge one sees: upright on the line, by the middle.
                     double x = turned() ? min(max(getWidth() / 2.0, left), right - 60) : max(4, left + 4);
                     upright(g, x, y, () -> text.draw(g, label, SMALL_FONT, (float) x, (float) y - 3, WILDERNESS_TEXT));
@@ -1798,7 +1813,7 @@ class MapView extends JComponent {
         int width = metrics.stringWidth(poi.name);
         var back = upright(g, x, y - iconSize(zoom) * 0.62 - 4);
         double left = back != null ? x - width / 2.0 - 5 : max(2, min(getWidth() - width - 12, x - width / 2.0 - 5));
-        var box = new RoundRectangle2D.Double(left, y, width + 10, metrics.getHeight() + 4, 8, 8);
+        var box = roundRect(left, y, width + 10, metrics.getHeight() + 4, 8);
         g.setColor(LABEL_BACKGROUND);
         g.fill(box);
         g.setColor(poi.type.color);
@@ -1844,13 +1859,18 @@ class MapView extends JComponent {
                 return isHovered(shape);
             }
         };
-        for (Widget widget : widgets) {
+        for (var widget : widgets) {
             widget.paint(g, getWidth(), getHeight(), bottom, clicks);
         }
     }
 
     Control control(Point p) {
-        return controls.stream().filter(control -> control.shape.contains(p)).findFirst().orElse(null);
+        for (var c : controls) {
+            if (c.shape.contains(p)) {
+                return c;
+            }
+        }
+        return null;
     }
 
     void paintControls(Graphics2D g) {
@@ -1858,10 +1878,9 @@ class MapView extends JComponent {
         int w = getWidth();
         g.setFont(CONTROL_FONT);
         var metrics = g.getFontMetrics();
-        backOffset = button(g, painted, MARGIN, MARGIN, (map == null ? "Map" : map.name) + "  ▾", 28, 0,
+        int backOffset = button(g, painted, MARGIN, MARGIN, (map == null ? "Map" : map.name) + "  ▾", 28, 0,
             () -> chrome.accept(new Point(MARGIN, MARGIN + CONTROL + 4)), "Choose a map") + 6;
-        paintBack(g, painted);
-        g.setFont(CONTROL_FONT);
+        paintBack(g, painted, backOffset);
         var window = windowControls;
         if (window != null) {
             Control close = control(g, painted, w - MARGIN - CONTROL, MARGIN, CONTROL, window::close, "Close (Esc)");
@@ -1871,7 +1890,10 @@ class MapView extends JComponent {
             glyph(g, "CLOSE", close);
             glyph(g, window.maximised ? "RESTORE" : "MAXIMISE", max);
         }
-        paintIconsButton(g, painted, window != null ? w - MARGIN - 2 * CONTROL - 12 : w - MARGIN);
+        if (iconsPanel != null) {
+            button(g, painted, window != null ? w - MARGIN - 2 * CONTROL - 12 : w - MARGIN, MARGIN, "Icons", 28, 1,
+                iconsPanel, t("t1"));
+        }
         int right = w - MARGIN - CONTROL, bottom = getHeight() - MARGIN - 18 - CONTROL;
         Control out = control(g, painted, right, bottom, CONTROL, () -> zoomBy(-1), "Zoom out");
         Control in = control(g, painted, right, bottom - CONTROL - 2, CONTROL, () -> zoomBy(1), "Zoom in");
@@ -1888,12 +1910,12 @@ class MapView extends JComponent {
         g.setColor(following ? PlayerMarker.YELLOW : WHITE);
         glyph(g, "CENTRE", follow);
         Control up = control(g, painted, MARGIN, bottom, CONTROL, () -> choosePlane(plane + 1), "Floor up");
-        String floor = "Floor " + plane;
+        var floor = "Floor " + plane;
         int floorWidth = metrics.stringWidth(floor) + 24;
-        Control label = new Control(new RoundRectangle2D.Double(MARGIN + CONTROL + 2, bottom, floorWidth, CONTROL, 10, 10),
+        var label = new Control(roundRect(MARGIN + CONTROL + 2, bottom, floorWidth, CONTROL, 10),
             () -> { }, "Floor");
         box(g, label.shape, CONTROL_FILL, CONTROL_EDGE);
-        Control down = control(g, painted, MARGIN + CONTROL + 4 + floorWidth, bottom, CONTROL,
+        var down = control(g, painted, MARGIN + CONTROL + 4 + floorWidth, bottom, CONTROL,
             () -> choosePlane(plane - 1), "Floor down");
         text(g, floor, label, metrics);
         if (plane > 0) {
@@ -1907,14 +1929,6 @@ class MapView extends JComponent {
         glyph(g, "FLOOR_DOWN", down);
         paintWidgets(g, painted, widgetBottom(getHeight()));
         controls = painted;
-    }
-
-    /** Top right, left of the window's buttons. */
-    void paintIconsButton(Graphics2D g, List<Control> painted, int right) {
-        if (iconsPanel != null) {
-            g.setFont(CONTROL_FONT);
-            button(g, painted, right, MARGIN, "Icons", 28, 1, iconsPanel, t("t1"));
-        }
     }
 
     void setMapUnavailable(boolean unavailable) {
@@ -1960,7 +1974,7 @@ class MapView extends JComponent {
     }
 
     void paintToast(Graphics2D g) {
-        String text = toast;
+        var text = toast;
         if (text == null || currentTimeMillis() > toastUntil) {
             return;
         }
@@ -1968,20 +1982,14 @@ class MapView extends JComponent {
         var metrics = g.getFontMetrics();
         int width = metrics.stringWidth(text) + 24;
         double x = max(2, (getWidth() - width) / 2.0), y = getHeight() - MARGIN - 18 - CONTROL - 40;
-        var box = new RoundRectangle2D.Double(x, y, width, 26, 10, 10);
-        g.setColor(new Color(20, 20, 24, 225));
-        g.fill(box);
-        g.setColor(CONTROL_EDGE);
-        g.draw(box);
+        var box = roundRect(x, y, width, 26, 10);
+        box(g, box, CONTROL_FILL, CONTROL_EDGE);
         g.setColor(WHITE);
         text(g, text, x + 12, y + 13 + (metrics.getAscent() - metrics.getDescent()) / 2.0);
     }
 
-    int backOffset;
-
-    void paintBack(Graphics2D g, List<Control> painted) {
+    void paintBack(Graphics2D g, List<Control> painted, int backOffset) {
         paintToast(g);
-        g.setFont(CONTROL_FONT);
         var metrics = g.getFontMetrics();
         double x = MARGIN + backOffset;
         // Off the world map: a button to it first, then Back (unless Back goes there).
@@ -2011,10 +2019,14 @@ class MapView extends JComponent {
 
     /** A painted button of the control height. */
     Control control(Graphics2D g, List<Control> into, double x, double y, double width, Runnable action, String tip) {
-        Control control = new Control(new RoundRectangle2D.Double(x, y, width, CONTROL, 10, 10), action, tip);
+        var control = new Control(roundRect(x, y, width, CONTROL, 10), action, tip);
         into.add(control);
         box(g, control.shape, isHovered(control.shape) ? CONTROL_HOVER : CONTROL_FILL, CONTROL_EDGE);
         return control;
+    }
+
+    static RoundRectangle2D.Double roundRect(double x, double y, double w, double h, double arc) {
+        return new RoundRectangle2D.Double(x, y, w, h, arc, arc);
     }
 
     boolean isHovered(RoundRectangle2D shape) {
@@ -2024,7 +2036,7 @@ class MapView extends JComponent {
     /** A rounded box with a soft shadow, as the map's controls and widgets are drawn. */
     static void box(Graphics2D g, RoundRectangle2D shape, Color fill, Color edge) {
         g.setColor(BOX_SHADOW);
-        g.fill(new RoundRectangle2D.Double(shape.getX() + 1, shape.getY() + 2, shape.getWidth(), shape.getHeight(), 10, 10));
+        g.fill(roundRect(shape.getX() + 1, shape.getY() + 2, shape.getWidth(), shape.getHeight(), 10));
         g.setColor(fill);
         g.fill(shape);
         g.setColor(edge);
@@ -2055,7 +2067,7 @@ class MapView extends JComponent {
 
     /** Repaints only when what is highlighted changes: a full repaint per mouse move is expensive. */
     void updateHover(Point p) {
-        Control overControl = control(p);
+        var overControl = control(p);
         // Controls are made anew every paint: the same button has the same shape.
         boolean full = overControl == null ? hoveredControl != null : !isHovered(overControl.shape);
         if (overControl != hoveredControl) {
@@ -2101,7 +2113,7 @@ class MapView extends JComponent {
     }
 
     BaseMap backMap() {
-        Back top = back.peek();
+        var top = back.peek();
         return top == null || top.map == map ? null : top.map;
     }
 
@@ -2113,7 +2125,7 @@ class MapView extends JComponent {
     }
 
     void goBack() {
-        Back top = back.poll();
+        var top = back.poll();
         if (top == null) {
             return;
         }

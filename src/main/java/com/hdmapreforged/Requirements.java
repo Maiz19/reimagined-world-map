@@ -24,11 +24,11 @@ final class Requirements {
     /** Lines such as {@code "25 Magic"}, {@code "3 × Air rune"} and {@code "Quest: Sea Slug"}. */
     static List<Line> describe(Needs needs, IntFunction<String> itemNames) {
         var lines = new ArrayList<Line>();
-        for (String skill : needs.skills.split(";")) {
+        for (var skill : needs.skills.split(";")) {
             var parts = SPACES.split(skill.trim(), 2);
             if (parts.length == 2 && isNumber(parts[0])) {
-                String name = parts[1].trim();
-                String shown = name.equals("Quest") ? " quest points"
+                var name = parts[1].trim();
+                var shown = name.equals("Quest") ? " quest points"
                     : name.contains("+") ? " " + name.replace("+", " and ") + " together" : " " + name;
                 lines.add(new Line(parts[0] + shown, name, Integer.parseInt(parts[0]), null));
             } else if (!skill.trim().isEmpty()) {
@@ -36,7 +36,7 @@ final class Requirements {
             }
         }
         items(needs.items, itemNames).forEach(item -> lines.add(new Line(item, null, 0, null)));
-        for (String quest : needs.quests.split(";")) {
+        for (var quest : needs.quests.split(";")) {
             if (!quest.trim().isEmpty()) {
                 lines.add(new Line("Quest: " + quest.trim(), null, 0, quest.trim()));
             }
@@ -48,7 +48,7 @@ final class Requirements {
     static List<Line> skillsAndQuests(Needs needs) {
         var lines = CHECKABLE.get(needs);
         if (lines == null) {
-            lines = Collections.unmodifiableList(describe(new Needs(needs.skills, "", needs.quests, ""), id -> null));
+            lines = List.copyOf(describe(new Needs(needs.skills, "", needs.quests, ""), id -> null));
             if (CHECKABLE.size() < Unlocks.CACHED) {
                 CHECKABLE.put(needs, lines);
             }
@@ -60,10 +60,10 @@ final class Requirements {
     static List<String> items(String column, IntFunction<String> itemNames) {
         // A blank column has no alternatives: no lines.
         var lines = new ArrayList<String>();
-        for (String all : ItemSnapshot.ALL.split(column)) {
+        for (var all : ItemSnapshot.ALL.split(column)) {
             var alternatives = new LinkedHashSet<String>();
             int quantity = 1;
-            for (String alternative : ItemSnapshot.ANY.split(all)) {
+            for (var alternative : ItemSnapshot.ANY.split(all)) {
                 var parts = alternative.trim().split("=");
                 if (parts[0].isEmpty()) {
                     continue;
@@ -80,7 +80,7 @@ final class Requirements {
                 continue;
             }
             var names = new ArrayList<String>(alternatives);
-            String text = String.join(" or ", names.subList(0, Math.min(MAX_ALTERNATIVES, names.size())));
+            var text = String.join(" or ", names.subList(0, Math.min(MAX_ALTERNATIVES, names.size())));
             if (names.size() > MAX_ALTERNATIVES) {
                 text += " or others";
             }
@@ -102,7 +102,7 @@ final class Requirements {
 
     /** Each item a column names, with the most of it any part asks for ("563=3&&556" adds 563: 3, 556: 1), into {@code most}. */
     static void itemAmounts(String column, Map<Integer, Long> most) {
-        for (String token : column.split("&&|\\|\\|")) {
+        for (var token : column.split("&&|\\|\\|")) {
             String[] parts = token.split("=");
             if (isNumber(parts[0].trim())) {
                 long n = parts.length > 1 && parts[1].trim().matches("\\d{1,12}") ? Long.parseLong(parts[1].trim()) : 1;
